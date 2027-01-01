@@ -17,13 +17,20 @@ describe('saving and loading', () => {
     const b = book();
     const [x, y] = b.routes[0].stops;
     const used = legKey('walk', x, y);
+    b.routes[0].stops.push(stop('z', 37.2));
+    b.routes[0].stops[1].mode = 'transit';
+    const ride = legKey('transit', y, b.routes[0].stops[2]);
     const legs = new Map<string, LegState>([
       [used, { status: 'done', route: { distance: 10, duration: 5, path: [[1, 2]] } }],
+      [ride, { status: 'done', route: { distance: 20, duration: 9, path: [], lines: ['2호선'] } }],
       [legKey('car', x, y), { status: 'done', route: { distance: 9, duration: 1, path: [] } }],
     ]);
     const loaded = parse(serialize(b, legs));
     expect(loaded.book).toEqual(b);
-    expect([...loaded.legs]).toEqual([[used, { status: 'done', route: { distance: 10, duration: 5, path: null } }]]);
+    expect([...loaded.legs]).toEqual([
+      [used, { status: 'done', route: { distance: 10, duration: 5, path: null } }],
+      [ride, { status: 'done', route: { distance: 20, duration: 9, path: null, lines: ['2호선'] } }],
+    ]);
   });
 
   it.each([null, '', '{bad', '[]', '{"routes":[]}', '{"routes":[{"id":1}],"legs":5}'])(

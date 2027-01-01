@@ -23,7 +23,6 @@ import {
   mapProvider,
   type LatLng,
   type Mode,
-  type RoutedMode,
   type Stop,
   type Totals,
 } from './route';
@@ -107,7 +106,9 @@ map.addControl(
   new AttributionControl({
     compact: true,
     customAttribution:
-      '경로: <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">OSRM·FOSSGIS</a>' +
+      '<a href="https://github.com/jayvinyena/MAPP" target="_blank" rel="noopener">MAPP 소스·문의</a>' +
+      ' · 대중교통: <a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous</a>' +
+      ' · 경로: <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener">OSRM·FOSSGIS</a>' +
       ' · <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">지도 오류 신고</a>',
   }),
   'top-left',
@@ -161,7 +162,7 @@ function lineData(): FeatureCollection {
     type: 'FeatureCollection',
     features: shown.slice(0, -1).map((from, i) => {
       const to = shown[i + 1];
-      const leg = from.mode === 'transit' ? undefined : legs.get(legKey(from.mode, from, to));
+      const leg = legs.get(legKey(from.mode, from, to));
       const path = leg?.status === 'done' ? leg.route.path : null;
       return {
         type: 'Feature',
@@ -275,7 +276,6 @@ const shapesLoading = new Set<string>();
 
 /** Measures a leg, and with `shape` also fetches the line of one restored from storage. */
 function loadLeg(from: Stop, to: Stop, shape: boolean) {
-  if (from.mode === 'transit') return;
   const key = legKey(from.mode, from, to);
   const known = legs.get(key);
   if (known?.status === 'done') {
@@ -342,7 +342,7 @@ function render() {
 function renderTotal(t: Totals): HTMLElement {
   const line = el('p', 'total');
   if (t.counted) line.append(el('strong', '', formatDistance(t.distance)), ` · ${formatDuration(t.duration)}`);
-  else line.textContent = t.missing ? '경로를 계산하지 못했거나 계산 중입니다' : '대중교통 노선';
+  else line.textContent = '경로를 계산하지 못했거나 계산 중입니다';
   return line;
 }
 
@@ -358,10 +358,21 @@ function renderSummary(stops: Stop[]) {
   const t = totals(stops, legs);
   box.replaceChildren(renderTotal(t));
   const notes: string[] = [];
-  if (t.transit) notes.push(`대중교통 ${t.transit}구간은 합계에서 제외`);
   if (t.counted && t.missing) notes.push(`아직 반영되지 않은 구간 ${t.missing}개`);
-  if (stops.some((s, i) => i < stops.length - 1 && s.mode === 'car')) notes.push('차량 시간은 교통 상황 미반영');
+  const uses = (mode: Mode) => stops.some((s, i) => i < stops.length - 1 && s.mode === mode);
+  if (uses('car')) notes.push('차량 시간은 교통 상황 미반영');
   if (notes.length) box.append(el('p', 'note', notes.join(' · ')));
+  if (uses('transit')) box.append(transitNote());
+}
+
+function transitNote(): HTMLElement {
+  const note = el('p', 'note', '대중교통은 평일 오전 시간표 기준이라 실제와 다를 수 있습니다. 자료: ');
+  const link = el('a', '', 'Transitous');
+  link.href = 'https://transitous.org/sources/';
+  link.target = '_blank';
+  link.rel = 'noopener';
+  note.append(link);
+  return note;
 }
 
 function actionButton(label: string, key: string, onClick: () => void): HTMLButtonElement {
@@ -394,10 +405,9 @@ function renderRoutes() {
       card.append(renderTotal(t));
       const gap = isOpen ? null : difference(t, base);
       if (gap) card.append(el('p', 'gap', `열린 노선보다 ${describeGap(gap)}`));
-      const parts = (['walk', 'car'] as const)
+      const parts = (['walk', 'transit', 'car'] as const)
         .filter((m) => t.byMode[m].distance)
         .map((m) => `${MODE_LABEL[m]} ${formatDistance(t.byMode[m].distance)}, ${formatDuration(t.byMode[m].duration)}`);
-      if (t.transit) parts.push(`대중교통 ${t.transit}구간 제외`);
       if (t.counted && t.missing) parts.push(`미반영 ${t.missing}구간`);
       if (parts.length) card.append(el('p', 'note', parts.join(' · ')));
       card.append(el('p', 'via', route.stops.map((s) => s.name).join(' → ')));
@@ -475,7 +485,7 @@ function previewStops(route: Route, extra: (i: number) => HTMLElement[] = () => 
     if (!next) return;
     const leg = el('li', 'leg');
     leg.append(el('span', 'leg-result', MODE_LABEL[stop.mode]));
-    if (stop.mode !== 'transit') leg.append(renderLegResult(stop, stop.mode, next));
+    leg.append(renderLegResult(stop, next));
     list.append(leg);
   });
   return list;
@@ -581,16 +591,19 @@ function renderLeg(from: Stop, to: Stop): HTMLElement {
     modes.append(button);
   }
   leg.append(modes);
-  if (from.mode !== 'transit') leg.append(renderLegResult(from, from.mode, to));
+  leg.append(renderLegResult(from, to));
   leg.append(renderMapLink(from, to));
   return leg;
 }
 
-function renderLegResult(from: Stop, mode: RoutedMode, to: Stop): HTMLElement {
-  const key = legKey(mode, from, to);
+function renderLegResult(from: Stop, to: Stop): HTMLElement {
+  const key = legKey(from.mode, from, to);
   const state = legs.get(key);
   if (state?.status === 'done') {
-    return el('span', 'leg-result', `${formatDistance(state.route.distance)} · ${formatDuration(state.route.duration)}`);
+    const { distance, duration, lines } = state.route;
+    const result = el('span', 'leg-result', `${formatDistance(distance)} · ${formatDuration(duration)}`);
+    if (lines) result.append(el('small', '', lines.length ? lines.join(' → ') : '걸어가는 편이 빠름'));
+    return result;
   }
   if (state?.status === 'error') {
     const retry = el('button', 'link', '경로 없음, 다시 시도');

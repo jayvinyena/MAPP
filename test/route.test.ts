@@ -37,18 +37,22 @@ describe('totals', () => {
     route: { distance, duration, path: [] },
   });
 
-  it('adds walk and car legs, leaves out transit, and ignores the last stop’s mode', () => {
+  it('adds every kind of leg and ignores the last stop’s mode', () => {
     const stops = [stop(seoul, 'walk'), stop(gangnam, 'transit'), stop(tokyo, 'car'), stop(seoul, 'walk')];
     const legs = new Map([
       [legKey('walk', seoul, gangnam), done(1000, 600)],
+      [legKey('transit', gangnam, tokyo), done(3000, 900)],
       [legKey('car', tokyo, seoul), done(500, 60)],
     ]);
     expect(totals(stops, legs)).toEqual({
-      distance: 1500,
-      duration: 660,
-      byMode: { walk: { distance: 1000, duration: 600 }, car: { distance: 500, duration: 60 } },
-      counted: 2,
-      transit: 1,
+      distance: 4500,
+      duration: 1560,
+      byMode: {
+        walk: { distance: 1000, duration: 600 },
+        transit: { distance: 3000, duration: 900 },
+        car: { distance: 500, duration: 60 },
+      },
+      counted: 3,
       missing: 0,
     });
   });
@@ -59,16 +63,16 @@ describe('totals', () => {
     expect(totals(stops, legs)).toMatchObject({ distance: 0, counted: 0, missing: 2 });
   });
 
-  it('compares only routes that cover the same kinds of legs', () => {
+  it('compares only routes whose every leg is measured', () => {
     const legs = new Map([
       [legKey('walk', seoul, gangnam), done(1000, 600)],
       [legKey('car', seoul, gangnam), done(1200, 100)],
     ]);
     const walk = totals([stop(seoul, 'walk'), stop(gangnam, 'walk')], legs);
     const car = totals([stop(seoul, 'car'), stop(gangnam, 'walk')], legs);
-    const withTransit = totals([stop(seoul, 'walk'), stop(gangnam, 'transit'), stop(tokyo, 'walk')], legs);
+    const unmeasured = totals([stop(seoul, 'walk'), stop(gangnam, 'transit'), stop(tokyo, 'walk')], legs);
     expect(difference(car, walk)).toEqual({ distance: 200, duration: -480 });
-    expect(difference(withTransit, walk)).toBeNull();
+    expect(difference(unmeasured, walk)).toBeNull();
   });
 });
 

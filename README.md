@@ -17,14 +17,17 @@ npm run build    # dist/에 배포용 파일 생성
 |---|---|---|
 | 지도 | [OpenFreeMap](https://openfreemap.org) | 출처 표시 |
 | 도보·차량 경로 | [FOSSGIS OSRM](https://routing.openstreetmap.de/about.html) | 초당 1건 이하, 출처와 지도 오류 신고 링크 표시 |
+| 대중교통 경로 | [Transitous](https://transitous.org/api/) | 비상업 오픈소스 앱만 사용 가능, [자료 출처](https://transitous.org/sources/) 표시, 하루 약 720건을 넘으면 사전 협의 |
 | 장소 검색 | [Nominatim](https://operations.osmfoundation.org/policies/nominatim/) | 초당 1건 이하, 자동완성 금지 |
 | 장소 검색 보조 | [한국어 위키백과](https://www.mediawiki.org/wiki/API:Etiquette) | 검색 버튼을 눌렀을 때만 요청, 결과에 출처 표시 |
 | AI 제안(선택) | [Gemini API 무료 등급](https://ai.google.dev/gemini-api/docs/pricing) | 입력이 구글 서비스 개선에 쓰임 |
-| 길안내 | 네이버 지도 앱(국내), 구글 지도(해외) 열기 | 대중교통 거리와 시간은 합계에서 제외 |
+| 길안내 | 네이버 지도 앱(국내), 구글 지도(해외) 열기 | 없음 |
 
 장소 검색은 Nominatim과 한국어 위키백과에 함께 묻습니다. 지도 데이터에 한국어 이름이 없는 해외 장소(예: 시부야역)를 위키백과가 채웁니다. Nominatim이 요청을 거절하면 1초 간격으로 두 번까지 다시 묻습니다.
 
 차량 시간에는 교통 상황이 반영되지 않습니다.
+
+대중교통은 다음 평일 오전 10시 무렵(현지) 시간표에서 가장 빠른 경로를 씁니다. 첫 차를 기다리는 시간은 빼고, 환승 대기는 넣습니다. 탑승 거리는 노선을 따라 잰 값이고, 자료의 버스 노선 선이 잘못되었으면 정류장 사이를 이어 잽니다. 제주처럼 시간표 자료가 없는 곳은 경로가 나오지 않습니다.
 
 노선은 사용하는 브라우저(localStorage)에만 저장됩니다. 브라우저 데이터를 지우면 함께 사라집니다.
 
@@ -57,3 +60,7 @@ AI가 제안한 장소는 Nominatim에서 찾은 위치만 씁니다. 찾지 못
 3. Build command는 `npm run build`, Deploy command는 기본값 `npx wrangler deploy`로 둡니다.
 
 이후 main에 병합할 때마다 자동으로 배포됩니다. 배포된 주소는 아는 사람이면 누구나 열 수 있지만, 노선은 각자의 브라우저에만 저장됩니다.
+
+## 라이선스
+
+[MIT](LICENSE). Transitous는 오픈소스 앱만 쓸 수 있으므로 저장소를 비공개로 되돌리려면 대중교통 계산을 먼저 빼야 합니다.
