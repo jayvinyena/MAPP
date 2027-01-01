@@ -133,6 +133,9 @@ button { cursor: pointer; border: 0; background: none; }
 .stop-label span { font-size: 0.9rem; }
 .stop-label small { color: var(--muted); }
 .loose .stop { padding: 6px 0; border-top: 1px solid var(--line); }
+/* Scanners need dark on light, in dark mode too. */
+.qr { max-width: 320px; margin: 10px auto; padding: 4px; border-radius: 10px; background: #fff; }
+.qr svg { display: block; width: 100%; shape-rendering: crispEdges; }
 .section { margin: 12px 0 0; font-size: 1rem; }
 #ai { padding-bottom: 12px; }
 .field { display: flex; gap: 8px; margin-top: 8px; }
