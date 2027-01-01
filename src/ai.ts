@@ -1,5 +1,5 @@
-import type { LatLng, Mode } from './route';
-import type { Place } from './services';
+import { metresBetween, type LatLng, type Mode } from './route';
+import type { Place } from './search';
 
 /** Has a free tier. Called straight from the browser with the user's own key. */
 const MODEL = 'gemini-3.5-flash-lite';
@@ -155,14 +155,6 @@ export function errorKind(status: number, detail: string): AiError['kind'] {
 
 // ---- Checking places against the map ----
 
-export function metresBetween(a: LatLng, b: LatLng): number {
-  const rad = Math.PI / 180;
-  const h =
-    Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 +
-    Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lng - a.lng) * rad) / 2) ** 2;
-  return 12_742_000 * Math.asin(Math.sqrt(h));
-}
-
 export type Located = { status: 'found'; place: Place } | { status: 'missing' } | { status: 'failed' };
 
 /** Finds where a suggested place really is. 'failed' means the search itself did not work. */
@@ -173,12 +165,8 @@ export async function locate(
 ): Promise<Located> {
   let failed = false;
   for (const query of new Set([`${place.localName}, ${place.city}`, place.localName])) {
-    let hits: Place[] | null = null;
-    // The free search server refuses some requests, so try twice.
-    for (let attempt = 0; attempt < 2 && !hits; attempt++) {
-      signal.throwIfAborted();
-      hits = await search(query).catch(() => null);
-    }
+    signal.throwIfAborted();
+    const hits = await search(query).catch(() => null);
     if (!hits) {
       failed = true;
       continue;

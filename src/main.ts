@@ -38,7 +38,7 @@ import {
   type SuggestKind,
 } from './ai';
 import { CHECKED_ON, COURSES, courseRoute, type Course } from './courses';
-import { fetchRoute, reverseName, searchPlaces } from './services';
+import { fetchRoute, reverseName, searchEverywhere, searchPlaces } from './services';
 import {
   STORAGE_KEY,
   copyRoute,
@@ -651,7 +651,7 @@ $<HTMLFormElement>('search').addEventListener('submit', async (e) => {
   const id = ++searchId;
   showResults([el('li', 'note', '검색 중')]);
   try {
-    const places = await searchPlaces(query);
+    const places = await searchEverywhere(query);
     if (id !== searchId) return;
     if (!places.length) return showResults([el('li', 'note', '결과가 없습니다. 해외 장소는 영어나 현지어로 찾아보세요.')]);
     showResults(
