@@ -24,6 +24,16 @@ npm run build    # dist/에 배포용 파일 생성
 
 노선은 사용하는 브라우저(localStorage)에만 저장됩니다. 브라우저 데이터를 지우면 함께 사라지고, 다른 기기와 공유되지 않습니다.
 
+## 추천 코스
+
+`src/courses.ts`에 관광청과 지자체가 공개한 코스를 담아 둡니다. 장소 이름과 순서는 출처를 따르고, 설명문은 옮기지 않습니다.
+
+코스를 추가할 때는 다음을 확인하고 `CHECKED_ON`을 바꿉니다.
+
+1. 공공기관 페이지가 방문 순서를 알려주는지
+2. 모든 장소가 OpenStreetMap에서 정확히 찾아지는지. 못 찾은 곳은 빼고 `skipped`에 적습니다.
+3. 구간마다 도보 경로가 나오고 직선거리와 크게 다르지 않은지
+
 ## 배포 (Cloudflare Workers)
 
 1. Cloudflare 대시보드의 Workers & Pages에서 Create application을 누르고 GitHub의 이 저장소를 연결합니다.
