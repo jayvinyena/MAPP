@@ -39,6 +39,7 @@ import {
 } from './ai';
 import { CHECKED_ON, COURSES, courseRoute, type Course } from './courses';
 import { fetchRoute, reverseName, searchEverywhere, searchPlaces } from './services';
+import { compareArrival, fitsQr, hasLink, makeLink, readLink, receive } from './share';
 import {
   STORAGE_KEY,
   copyRoute,
@@ -49,8 +50,10 @@ import {
   removeRoute,
   serialize,
   usedLegKeys,
+  type Book,
   type Route,
 } from './store';
+import { encode } from 'uqr';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const LINE_COLOR: Record<Mode, string> = { walk: '#d9480f', transit: '#6b7280', car: '#1c6dd0' };
@@ -60,7 +63,7 @@ const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
 let { book, legs } = parse(readStorage());
 /** The open route's stops. */
 let stops: Stop[] = currentRoute().stops;
-type View = 'route' | 'compare' | 'courses';
+type View = 'route' | 'compare' | 'courses' | 'share';
 let view: View = 'route';
 /** Something being looked at on the map, not saved yet. */
 interface Preview {
@@ -69,8 +72,12 @@ interface Preview {
   /** False for loose places, which are not joined up. */
   joined: boolean;
   details: () => HTMLElement[];
+  /** True for routes that came in a link. They were not opened from the 추천 list. */
+  received?: boolean;
 }
 let preview: Preview | null = null;
+/** What the share view is sending. */
+let outgoing: { title: string; link: string } | null = null;
 const markers: Marker[] = [];
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -212,6 +219,7 @@ function shownRoute(): Route {
 
 function showView(next: View) {
   cancelAsk();
+  clearHash();
   view = next;
   preview = null;
   update();
@@ -242,6 +250,7 @@ function addStop(place: LatLng & { name: string }): Stop {
   };
   stops.push(stop);
   cancelAsk();
+  clearHash();
   view = 'route';
   preview = null;
   update();
@@ -295,19 +304,23 @@ function loadLeg(from: Stop, to: Stop, shape: boolean) {
 
 // ---- Rendering ----
 
+const VIEW_TITLE: Record<View, string> = { route: '', compare: '노선 비교', courses: '추천', share: '다른 기기로 보내기' };
+
 function render() {
   const name = $<HTMLInputElement>('route-name');
   if (document.activeElement !== name) name.value = currentRoute().name;
   name.hidden = view !== 'route';
   $('list-title').hidden = view === 'route';
-  $('list-title').textContent = view === 'compare' ? '노선 비교' : preview ? preview.title : '추천';
+  $('list-title').textContent = preview ? preview.title : VIEW_TITLE[view];
   $('open-courses').hidden = view !== 'route';
-  $('toggle').textContent = preview ? '목록' : view === 'route' ? `비교 (${book.routes.length})` : '닫기';
-  $('toggle').setAttribute('aria-label', preview ? '추천 목록으로' : view === 'route' ? `노선 비교, ${book.routes.length}개` : '닫기');
+  const inList = !!preview && !preview.received;
+  $('toggle').textContent = inList ? '목록' : view === 'route' ? `비교 (${book.routes.length})` : '닫기';
+  $('toggle').setAttribute('aria-label', inList ? '추천 목록으로' : view === 'route' ? `노선 비교, ${book.routes.length}개` : '닫기');
   $('summary').hidden = preview ? !preview.joined : view !== 'route';
   $('ai').hidden = view !== 'courses' || !!preview;
   $('ai-places').hidden = !stops.length;
   $('stops').hidden = view !== 'route';
+  $('send').hidden = view !== 'route' || !stops.length;
   $('routes').hidden = view === 'route';
   if (preview) {
     renderSummary(preview.route.stops);
@@ -316,6 +329,8 @@ function render() {
     renderRoutes();
   } else if (view === 'courses') {
     renderCourses();
+  } else if (view === 'share') {
+    renderShare();
   } else {
     renderSummary(stops);
     renderStops();
@@ -396,8 +411,10 @@ function renderRoutes() {
       openRoute(made.id);
     });
     const remove = actionButton('삭제', `delete-${route.id}`, () => deleteRoute(route));
-    for (const b of [open, copy, remove]) b.setAttribute('aria-label', `${route.name} ${b.textContent}`);
-    actions.append(open, copy, remove);
+    const send = actionButton('보내기', `send-${route.id}`, () => openShare([route]));
+    send.disabled = !route.stops.length;
+    for (const b of [open, send, copy, remove]) b.setAttribute('aria-label', `${route.name} ${b.textContent}`);
+    actions.append(open, send, copy, remove);
     card.append(actions);
     return card;
   });
@@ -407,7 +424,11 @@ function renderRoutes() {
     openRoute((blank ?? book.routes.at(-1)!).id);
   });
   add.classList.add('wide');
-  rebuild($('routes'), [...cards, add]);
+  const filled = book.routes.filter((r) => r.stops.length);
+  const sendAll = actionButton(`노선 ${filled.length}개 모두 보내기`, 'send-all', () => openShare(filled));
+  sendAll.classList.add('wide');
+  sendAll.hidden = filled.length < 2;
+  rebuild($('routes'), [...cards, add, sendAll, pasteForm]);
 }
 
 function sourceNote(course: Course): HTMLElement {
@@ -812,6 +833,182 @@ $<HTMLFormElement>('ai-ask').addEventListener('submit', (e) => {
 $('ai-places').addEventListener('click', () => ask('places'));
 $('ai-cancel').addEventListener('click', cancelAsk);
 
+// ---- Sending routes to another device ----
+
+async function openShare(routes: Route[]) {
+  try {
+    const link = await makeLink(location.origin + location.pathname, routes);
+    outgoing = { title: routes.length > 1 ? `노선 ${routes.length}개` : routes[0].name, link };
+    showView('share');
+  } catch {
+    toast('이 브라우저에서는 보낼 수 없습니다. 브라우저를 업데이트해 주세요.');
+  }
+}
+
+function qrCode(text: string): HTMLElement {
+  const { data, size } = encode(text, { ecc: 'L', border: 4 });
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', '노선이 담긴 QR 코드');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', data.flatMap((row, y) => row.map((on, x) => (on ? `M${x} ${y}h1v1h-1z` : ''))).join(''));
+  svg.append(path);
+  const box = el('div', 'qr');
+  box.append(svg);
+  return box;
+}
+
+async function copyLink(link: string) {
+  try {
+    await navigator.clipboard.writeText(link);
+    toast('링크를 복사했습니다.');
+  } catch {
+    toast('복사하지 못했습니다. 링크를 길게 눌러 직접 복사해 주세요.');
+  }
+}
+
+function linkField(link: string): HTMLElement {
+  const field = el('div', 'field');
+  const input = el('input');
+  input.readOnly = true;
+  input.value = link;
+  input.setAttribute('aria-label', '노선 링크');
+  input.addEventListener('focus', () => input.select());
+  field.append(input, actionButton('복사', 'copy-link', () => copyLink(link)));
+  return field;
+}
+
+function renderShare() {
+  const { title, link } = outgoing!;
+  const parts: HTMLElement[] = [el('h2', 'section', title)];
+  if (fitsQr(link)) {
+    parts.push(el('p', 'note', '휴대폰으로 보내려면 카메라로 QR 코드를 비추세요.'), qrCode(link));
+  } else {
+    parts.push(el('p', 'note', '내용이 많아 QR 코드에 담을 수 없습니다. 링크로 보내거나 노선을 하나씩 보내세요.'));
+  }
+  parts.push(el('p', 'note', '컴퓨터로 보내려면 링크를 메일이나 메신저로 나에게 보내 그 기기에서 여세요.'), linkField(link));
+  if (navigator.share) {
+    const send = actionButton('다른 앱으로 보내기', 'share-link', () => {
+      navigator.share({ title: `MAPP ${title}`, url: link }).catch((e) => {
+        if (e?.name !== 'AbortError') toast('보내지 못했습니다. 링크를 복사해 주세요.');
+      });
+    });
+    send.classList.add('primary', 'wide');
+    parts.push(send);
+  }
+  parts.push(
+    el('p', 'note', '노선은 링크 안에만 담기고 서버에 올라가지 않습니다. 링크를 받은 사람은 이 노선을 볼 수 있습니다.'),
+    el('p', 'note', '보낸 뒤에 고친 내용은 자동으로 전해지지 않습니다. 다시 보내면 받는 기기의 노선을 새 내용으로 바꿀 수 있습니다.'),
+  );
+  rebuild($('routes'), parts);
+}
+
+/** Kept between renders so that a half-pasted link survives a distance arriving. */
+const pasteForm = el('form');
+{
+  const input = el('input');
+  input.setAttribute('aria-label', '받은 링크');
+  input.placeholder = '받은 링크 붙여넣기';
+  input.autocomplete = 'off';
+  input.dataset.key = 'paste-link';
+  const button = el('button', 'action', '열기');
+  button.type = 'submit';
+  const field = el('div', 'field');
+  field.append(input, button);
+  pasteForm.append(el('h2', 'section', '다른 기기에서 받기'), field);
+  pasteForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (input.value.trim() && (await openLink(input.value))) input.value = '';
+  });
+}
+
+function clearHash() {
+  if (hasLink(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+}
+
+async function openLink(text: string): Promise<boolean> {
+  const routes = await readLink(text);
+  if (!routes) {
+    toast('노선 링크를 읽지 못했습니다. 링크가 잘리지 않았는지 확인해 주세요.');
+    return false;
+  }
+  const arrivals = routes.map((r) => compareArrival(book, r));
+  if (arrivals.every((a) => a === 'same')) {
+    openRoute(routes[0].id);
+    toast('이 기기에 이미 같은 노선이 있습니다.');
+    return true;
+  }
+  const only = routes.length === 1 ? routes[0] : null;
+  view = 'courses';
+  showPreview({
+    title: '받은 노선',
+    route: only ?? { id: newId(), name: '', stops: [] },
+    joined: !!only,
+    received: true,
+    details: () => receivedDetails(routes, text),
+  });
+  return true;
+}
+
+function receivedDetails(routes: Route[], text: string): HTMLElement[] {
+  const arrivals = routes.map((r) => compareArrival(book, r));
+  const changed = arrivals.filter((a) => a === 'changed').length;
+  const parts: HTMLElement[] = [];
+  const accept = (label: string, keepBoth: boolean) => {
+    const button = actionButton(label, `receive-${keepBoth}`, () => acceptRoutes(routes, keepBoth));
+    button.classList.add('wide');
+    return button;
+  };
+  if (changed) {
+    parts.push(el('p', 'note', routes.length > 1
+      ? `이 기기에 있는 노선 ${changed}개와 내용이 다릅니다.`
+      : '이 기기에 있는 같은 노선과 내용이 다릅니다.'));
+    parts.push(accept('받은 내용으로 바꾸기', false), accept('둘 다 남기기', true));
+  } else {
+    parts.push(accept('내 노선으로 저장', false));
+  }
+  parts[changed ? 1 : 0].classList.add('primary');
+  if (routes.length === 1) {
+    parts.push(el('h2', 'section', routes[0].name), previewStops(routes[0]));
+  } else {
+    const label = { new: '새 노선', changed: '내용 다름', same: '이미 있음' };
+    routes.forEach((route, i) => {
+      const card = el('article', 'card');
+      const title = el('h2', '', route.name);
+      title.append(el('span', 'badge', label[arrivals[i]]));
+      card.append(title, el('p', 'via', route.stops.map((s) => s.name).join(' → ')));
+      parts.push(card);
+    });
+  }
+  // Messenger windows and iOS home screen apps each keep their own storage.
+  parts.push(
+    el('p', 'note', '저장하면 지금 이 화면을 연 브라우저에만 남습니다. 메신저 안의 창이거나 홈 화면 앱을 쓰신다면, 링크를 복사해 평소 쓰는 곳의 "비교" 화면에 붙여넣으세요.'),
+    actionButton('링크 복사', 'copy-received', () =>
+      copyLink(location.origin + location.pathname + /#r=[\w-]+/.exec(text)![0]),
+    ),
+  );
+  return parts;
+}
+
+function acceptRoutes(routes: Route[], keepBoth: boolean) {
+  const before: Book = { routes: [...book.routes], currentId: book.currentId };
+  book = receive(book, routes, keepBoth);
+  const received = new Set(book.routes.filter((r) => !before.routes.includes(r)));
+  openRoute(book.currentId);
+  toast('받은 노선을 저장했습니다.', {
+    label: '되돌리기',
+    run: () => {
+      // Keep any route made since.
+      const added = book.routes.filter((r) => r.stops.length && !before.routes.includes(r) && !received.has(r));
+      book = { routes: [...before.routes, ...added], currentId: before.currentId };
+      openRoute(book.currentId);
+    },
+  });
+}
+
+$('send').addEventListener('click', () => openShare([currentRoute()]));
+
 // ---- Route name and view switch ----
 
 const nameInput = $<HTMLInputElement>('route-name');
@@ -829,7 +1026,7 @@ nameInput.addEventListener('keydown', (e) => {
 
 $('toggle').addEventListener('click', () => {
   const wasPreview = !!preview;
-  showView(wasPreview ? 'courses' : view === 'route' ? 'compare' : 'route');
+  showView(preview?.received ? 'route' : wasPreview ? 'courses' : view === 'route' ? 'compare' : 'route');
   if (wasPreview || view === 'route') fitStops();
 });
 $('open-courses').addEventListener('click', () => showView('courses'));
@@ -837,3 +1034,8 @@ $('open-courses').addEventListener('click', () => showView('courses'));
 renderAsk('');
 update();
 fitStops();
+const openHash = () => {
+  if (hasLink(location.hash)) openLink(location.hash);
+};
+window.addEventListener('hashchange', openHash);
+openHash();
