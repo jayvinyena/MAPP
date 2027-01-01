@@ -18,7 +18,8 @@ export interface RouteResult {
   distance: number;
   /** seconds */
   duration: number;
-  path: [number, number][];
+  /** Null when only the numbers were restored from storage. */
+  path: [number, number][] | null;
 }
 
 export type LegState =
@@ -42,6 +43,7 @@ export function legKey(mode: RoutedMode, from: LatLng, to: LatLng): string {
 export interface Totals {
   distance: number;
   duration: number;
+  byMode: Record<RoutedMode, { distance: number; duration: number }>;
   /** Legs counted in the totals. */
   counted: number;
   /** Transit legs, which are never counted. */
@@ -51,7 +53,14 @@ export interface Totals {
 }
 
 export function totals(stops: Stop[], legs: ReadonlyMap<string, LegState>): Totals {
-  const sum: Totals = { distance: 0, duration: 0, counted: 0, transit: 0, missing: 0 };
+  const sum: Totals = {
+    distance: 0,
+    duration: 0,
+    byMode: { walk: { distance: 0, duration: 0 }, car: { distance: 0, duration: 0 } },
+    counted: 0,
+    transit: 0,
+    missing: 0,
+  };
   for (let i = 0; i < stops.length - 1; i++) {
     const { mode } = stops[i];
     if (mode === 'transit') {
@@ -62,12 +71,26 @@ export function totals(stops: Stop[], legs: ReadonlyMap<string, LegState>): Tota
     if (leg?.status === 'done') {
       sum.distance += leg.route.distance;
       sum.duration += leg.route.duration;
+      sum.byMode[mode].distance += leg.route.distance;
+      sum.byMode[mode].duration += leg.route.duration;
       sum.counted++;
     } else {
       sum.missing++;
     }
   }
   return sum;
+}
+
+/** The gap to another route, or null when the two totals don't cover comparable legs. */
+export function difference(a: Totals, base: Totals): { distance: number; duration: number } | null {
+  if (!a.counted || !base.counted || a.missing || base.missing || a.transit !== base.transit) return null;
+  // Subtract the rounded figures, so the gap matches the two totals on screen.
+  const metres = (m: number) => (m < 995 ? Math.round(m / 10) * 10 : Math.round(m / 100) * 100);
+  const wholeMinutes = (s: number) => Math.round(s / 60) * 60;
+  return {
+    distance: metres(a.distance) - metres(base.distance),
+    duration: wholeMinutes(a.duration) - wholeMinutes(base.duration),
+  };
 }
 
 export function formatDistance(metres: number): string {

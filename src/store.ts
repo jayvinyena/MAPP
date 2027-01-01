@@ -1,0 +1,101 @@
+import { legKey, type LegState, type Mode, type Stop } from './route';
+
+export interface Route {
+  id: string;
+  name: string;
+  stops: Stop[];
+}
+
+/** Every saved route. There is always at least one, and `currentId` names one of them. */
+export interface Book {
+  routes: Route[];
+  currentId: string;
+}
+
+export const STORAGE_KEY = 'mapp.v1';
+const MODES: readonly Mode[] = ['walk', 'transit', 'car'];
+
+let counter = 0;
+/** crypto.randomUUID is missing on plain http, which is how a phone opens a dev server. */
+export function newId(): string {
+  return `${Date.now().toString(36)}-${(counter++).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function emptyRoute(routes: readonly Route[]): Route {
+  const used = routes.map((r) => Number(/^노선 (\d+)$/.exec(r.name)?.[1] ?? 0));
+  return { id: newId(), name: `노선 ${Math.max(0, ...used) + 1}`, stops: [] };
+}
+
+export function copyRoute(route: Route): Route {
+  return { id: newId(), name: `${route.name} 복사`, stops: route.stops.map((s) => ({ ...s, id: newId() })) };
+}
+
+/** Removes a route and keeps the book valid. */
+export function removeRoute(book: Book, id: string): Book {
+  const at = book.routes.findIndex((r) => r.id === id);
+  const routes = book.routes.filter((r) => r.id !== id);
+  if (!routes.length) routes.push(emptyRoute([]));
+  const currentId = book.currentId === id ? routes[Math.min(Math.max(at, 0), routes.length - 1)].id : book.currentId;
+  return { routes, currentId };
+}
+
+export function moveStop(stops: Stop[], from: number, to: number): void {
+  if (to < 0 || to >= stops.length) return;
+  stops.splice(to, 0, ...stops.splice(from, 1));
+}
+
+/** Keys of every walk and car leg in these routes. */
+export function usedLegKeys(routes: readonly Route[]): Set<string> {
+  const keys = new Set<string>();
+  for (const { stops } of routes) {
+    for (let i = 0; i < stops.length - 1; i++) {
+      const { mode } = stops[i];
+      if (mode !== 'transit') keys.add(legKey(mode, stops[i], stops[i + 1]));
+    }
+  }
+  return keys;
+}
+
+/** Saves distances but not line shapes, which would fill the browser's small storage. */
+export function serialize(book: Book, legs: ReadonlyMap<string, LegState>): string {
+  const measured: Record<string, [number, number]> = {};
+  for (const key of usedLegKeys(book.routes)) {
+    const leg = legs.get(key);
+    if (leg?.status === 'done') measured[key] = [leg.route.distance, leg.route.duration];
+  }
+  return JSON.stringify({ ...book, legs: measured });
+}
+
+const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+function parseStop(raw: any): Stop | null {
+  if (!isNumber(raw?.lat) || !isNumber(raw?.lng) || typeof raw.name !== 'string') return null;
+  return {
+    id: typeof raw.id === 'string' ? raw.id : newId(),
+    name: raw.name,
+    lat: raw.lat,
+    lng: raw.lng,
+    mode: MODES.includes(raw.mode) ? raw.mode : 'walk',
+  };
+}
+
+export function parse(text: string | null): { book: Book; legs: Map<string, LegState> } {
+  const legs = new Map<string, LegState>();
+  let raw: any = null;
+  try {
+    raw = JSON.parse(text ?? 'null');
+  } catch {
+    // Unreadable data is treated as none.
+  }
+  const routes: Route[] = (Array.isArray(raw?.routes) ? raw.routes : [])
+    .filter((r: any) => typeof r?.id === 'string' && typeof r.name === 'string' && Array.isArray(r.stops))
+    .map((r: any) => ({ id: r.id, name: r.name, stops: r.stops.map(parseStop).filter(Boolean) }));
+  if (!routes.length) routes.push(emptyRoute([]));
+  for (const [key, value] of Object.entries(raw?.legs ?? {})) {
+    if (Array.isArray(value) && isNumber(value[0]) && isNumber(value[1])) {
+      legs.set(key, { status: 'done', route: { distance: value[0], duration: value[1], path: null } });
+    }
+  }
+  const currentId = routes.some((r) => r.id === raw?.currentId) ? raw.currentId : routes[0].id;
+  return { book: { routes, currentId }, legs };
+}
