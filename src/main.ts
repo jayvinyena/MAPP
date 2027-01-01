@@ -27,6 +27,7 @@ import {
   type Stop,
   type Totals,
 } from './route';
+import { CHECKED_ON, COURSES, courseRoute, type Course } from './courses';
 import { fetchRoute, reverseName, searchPlaces } from './services';
 import {
   STORAGE_KEY,
@@ -49,7 +50,10 @@ const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
 let { book, legs } = parse(readStorage());
 /** The open route's stops. */
 let stops: Stop[] = currentRoute().stops;
-let comparing = false;
+type View = 'route' | 'compare' | 'courses';
+let view: View = 'route';
+/** A course being looked at on the map, not saved yet. */
+let preview: { course: Course; route: Route } | null = null;
 const markers: Marker[] = [];
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -112,6 +116,7 @@ map.on('style.load', () => {
 });
 
 map.on('click', (e) => {
+  if (preview) return toast('내 노선으로 저장하면 목적지를 바꿀 수 있습니다.');
   const at = { lat: e.lngLat.lat, lng: e.lngLat.wrap().lng };
   const stop = addStop({ ...at, name: '지도에서 찍은 위치' });
   reverseName(at)
@@ -127,10 +132,11 @@ map.on('click', (e) => {
 
 /** Legs without a measured route are drawn as a dashed straight line. */
 function lineData(): FeatureCollection {
+  const shown = shownRoute().stops;
   return {
     type: 'FeatureCollection',
-    features: stops.slice(0, -1).map((from, i) => {
-      const to = stops[i + 1];
+    features: shown.slice(0, -1).map((from, i) => {
+      const to = shown[i + 1];
       const leg = from.mode === 'transit' ? undefined : legs.get(legKey(from.mode, from, to));
       const path = leg?.status === 'done' ? leg.route.path : null;
       return {
@@ -149,11 +155,12 @@ function lineData(): FeatureCollection {
 }
 
 function fitStops() {
-  if (stops.length === 1) map.easeTo({ center: [stops[0].lng, stops[0].lat], zoom: 14 });
-  if (stops.length < 2) return;
+  const shown = shownRoute().stops;
+  if (shown.length === 1) map.easeTo({ center: [shown[0].lng, shown[0].lat], zoom: 14 });
+  if (shown.length < 2) return;
   map.resize(); // The sheet may have just grown and shrunk the map.
   const bounds = new LngLatBounds();
-  for (const s of stops) bounds.extend([s.lng, s.lat]);
+  for (const s of shown) bounds.extend([s.lng, s.lat]);
   map.fitBounds(bounds, { padding: { top: 140, bottom: 40, left: 40, right: 40 }, maxZoom: 15, duration: 600 });
 }
 
@@ -181,12 +188,22 @@ function currentRoute(): Route {
   return book.routes.find((r) => r.id === book.currentId)!;
 }
 
+/** The route on the map: the course being previewed, or else the open route. */
+function shownRoute(): Route {
+  return preview?.route ?? currentRoute();
+}
+
+function showView(next: View) {
+  view = next;
+  preview = null;
+  update();
+  $('sheet').scrollTop = 0;
+}
+
 function openRoute(id: string) {
   book.currentId = id;
   stops = currentRoute().stops;
-  comparing = false;
-  update();
-  $('sheet').scrollTop = 0;
+  showView('route');
   fitStops();
 }
 
@@ -199,7 +216,8 @@ function addStop(place: LatLng & { name: string }): Stop {
     mode: stops.at(-1)?.mode ?? 'walk',
   };
   stops.push(stop);
-  comparing = false;
+  view = 'route';
+  preview = null;
   update();
   $('stops').lastElementChild?.scrollIntoView({ block: 'nearest' });
   return stop;
@@ -208,8 +226,9 @@ function addStop(place: LatLng & { name: string }): Stop {
 /** Call after any change to the routes. */
 function update() {
   save();
-  for (let i = 0; i < stops.length - 1; i++) loadLeg(stops[i], stops[i + 1], true);
-  if (comparing) {
+  const shown = shownRoute().stops;
+  for (let i = 0; i < shown.length - 1; i++) loadLeg(shown[i], shown[i + 1], true);
+  if (view === 'compare') {
     for (const route of book.routes) {
       for (let i = 0; i < route.stops.length - 1; i++) loadLeg(route.stops[i], route.stops[i + 1], false);
     }
@@ -232,7 +251,7 @@ function loadLeg(from: Stop, to: Stop, shape: boolean) {
   } else {
     legs.set(key, { status: 'loading' });
   }
-  fetchRoute(from.mode, from, to, () => usedLegKeys(known ? [currentRoute()] : book.routes).has(key))
+  fetchRoute(from.mode, from, to, () => usedLegKeys(known ? [shownRoute()] : [...book.routes, shownRoute()]).has(key))
     .then((route) => {
       if (route) legs.set(key, { status: 'done', route });
       else if (!known) legs.delete(key);
@@ -253,16 +272,24 @@ function loadLeg(from: Stop, to: Stop, shape: boolean) {
 function render() {
   const name = $<HTMLInputElement>('route-name');
   if (document.activeElement !== name) name.value = currentRoute().name;
-  name.hidden = comparing;
-  $('list-title').hidden = !comparing;
-  $('toggle').textContent = comparing ? '닫기' : `노선 비교 (${book.routes.length})`;
-  $('summary').hidden = comparing;
-  $('stops').hidden = comparing;
-  $('routes').hidden = !comparing;
-  if (comparing) {
+  name.hidden = view !== 'route';
+  $('list-title').hidden = view === 'route';
+  $('list-title').textContent = view === 'compare' ? '노선 비교' : preview ? preview.course.name : '추천 코스';
+  $('open-courses').hidden = view !== 'route';
+  $('toggle').textContent = preview ? '목록' : view === 'route' ? `비교 (${book.routes.length})` : '닫기';
+  $('toggle').setAttribute('aria-label', preview ? '추천 코스 목록' : view === 'route' ? `노선 비교, ${book.routes.length}개` : '닫기');
+  $('summary').hidden = view !== 'route' && !preview;
+  $('stops').hidden = view !== 'route';
+  $('routes').hidden = view === 'route';
+  if (preview) {
+    renderSummary(preview.route.stops);
+    renderPreview(preview.course, preview.route);
+  } else if (view === 'compare') {
     renderRoutes();
+  } else if (view === 'courses') {
+    renderCourses();
   } else {
-    renderSummary();
+    renderSummary(stops);
     renderStops();
   }
   renderMarkers();
@@ -276,12 +303,12 @@ function renderTotal(t: Totals): HTMLElement {
   return line;
 }
 
-function renderSummary() {
+function renderSummary(stops: Stop[]) {
   const box = $('summary');
   if (stops.length < 2) {
     box.replaceChildren(
       el('p', 'total', stops.length ? '다음 목적지를 추가하세요' : '첫 목적지를 추가하세요'),
-      el('p', 'note', '검색하거나 지도를 누르면 추가됩니다.'),
+      el('p', 'note', '검색하거나 지도를 누르면 추가됩니다. 추천 코스로 시작해도 됩니다.'),
     );
     return;
   }
@@ -353,6 +380,66 @@ function renderRoutes() {
   });
   add.classList.add('wide');
   rebuild($('routes'), [...cards, add]);
+}
+
+function sourceNote(course: Course): HTMLElement {
+  const note = el('p', 'note');
+  const link = el('a', '', course.publisher);
+  link.href = course.url;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  note.append('출처 ', link, ` (${course.published ?? '날짜 표시 없음'}) · ${CHECKED_ON} 확인`);
+  return note;
+}
+
+function renderCourses() {
+  const intro = el('p', 'note', '관광청과 지자체가 공개한 코스입니다. 장소 위치와 도보 경로를 확인한 것만 담았습니다.');
+  const cards = COURSES.map((course) => {
+    const card = el('article', 'card');
+    const title = el('h2', '', course.name);
+    title.append(el('span', 'badge', course.region));
+    const actions = el('div', 'actions');
+    const open = actionButton('지도에서 보기', `course-${course.id}`, () => {
+      preview = { course, route: courseRoute(course) };
+      update();
+      $('sheet').scrollTop = 0;
+      fitStops();
+    });
+    open.classList.add('primary');
+    open.setAttribute('aria-label', `${course.name} 지도에서 보기`);
+    actions.append(open);
+    card.append(title, el('p', 'via', course.stops.map((s) => s.name).join(' → ')), sourceNote(course), actions);
+    return card;
+  });
+  rebuild($('routes'), [intro, ...cards]);
+}
+
+function renderPreview(course: Course, route: Route) {
+  const list = el('ol', 'preview-stops');
+  route.stops.forEach((stop, i) => {
+    const item = el('li', 'stop');
+    item.append(el('span', 'number', String(i + 1)), el('span', 'stop-name', stop.name));
+    list.append(item);
+    const next = route.stops[i + 1];
+    if (!next) return;
+    const leg = el('li', 'leg');
+    leg.append(el('span', 'leg-result', MODE_LABEL[stop.mode]));
+    if (stop.mode !== 'transit') leg.append(renderLegResult(stop, stop.mode, next));
+    list.append(leg);
+  });
+  const save = actionButton('내 노선으로 저장', 'save-course', () => {
+    // An unused empty route is replaced instead of left behind.
+    const blank = book.routes.findIndex((r) => !r.stops.length);
+    book.routes.splice(blank < 0 ? book.routes.length : blank, blank < 0 ? 0 : 1, route);
+    openRoute(route.id);
+    toast('내 노선으로 저장했습니다.');
+  });
+  save.classList.add('primary', 'wide');
+  const notes = [sourceNote(course)];
+  if (course.skipped) notes.push(el('p', 'note', course.skipped));
+  if (!course.walkStated) notes.push(el('p', 'note', '출처에 이동 수단이 없어 거리를 보고 정했습니다. 저장한 뒤 바꿀 수 있습니다.'));
+  notes.push(el('p', 'note', '운영 시간과 휴무는 출처에서 확인해 주세요.'));
+  rebuild($('routes'), [save, ...notes, list]);
 }
 
 function describeGap({ distance, duration }: { distance: number; duration: number }): string {
@@ -487,7 +574,7 @@ function renderMapLink(from: Stop, to: Stop): HTMLElement {
 
 function renderMarkers() {
   while (markers.length) markers.pop()!.remove();
-  stops.forEach((stop, i) => {
+  shownRoute().stops.forEach((stop, i) => {
     const pin = el('div', 'pin', String(i + 1));
     markers.push(new Marker({ element: pin }).setLngLat([stop.lng, stop.lat]).addTo(map));
   });
@@ -582,10 +669,11 @@ nameInput.addEventListener('keydown', (e) => {
 });
 
 $('toggle').addEventListener('click', () => {
-  comparing = !comparing;
-  update();
-  $('sheet').scrollTop = 0;
+  const wasPreview = !!preview;
+  showView(wasPreview ? 'courses' : view === 'route' ? 'compare' : 'route');
+  if (wasPreview || view === 'route') fitStops();
 });
+$('open-courses').addEventListener('click', () => showView('courses'));
 
 update();
 fitStops();

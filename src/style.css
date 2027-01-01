@@ -96,19 +96,21 @@ button { cursor: pointer; border: 0; background: none; }
   text-overflow: ellipsis;
 }
 #route-name:hover, #route-name:focus { border-color: var(--line); background: var(--soft); }
-#toggle { flex: none; min-height: 40px; padding: 0 12px; border-radius: 10px; font-size: 0.9rem; font-weight: 600; color: var(--accent); background: var(--soft); }
+#toggle, #open-courses { flex: none; min-height: 40px; padding: 0 12px; border-radius: 10px; font-size: 0.9rem; font-weight: 600; color: var(--accent); background: var(--soft); }
 .total { margin: 0; font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .total strong { font-size: 1.5rem; font-weight: 700; }
 .note, .via { margin: 2px 0 0; font-size: 0.85rem; color: var(--muted); }
 .card { padding: 14px 0; border-top: 1px solid var(--line); }
 .card h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1rem; }
 .badge { flex: none; padding: 1px 8px; border-radius: 8px; font-size: 0.75rem; font-weight: 600; color: var(--accent); background: var(--soft); }
+.note a { color: var(--accent); }
 .gap { margin: 2px 0 0; font-size: 0.95rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .actions { display: flex; gap: 8px; margin-top: 10px; }
 .action { min-height: 44px; padding: 0 16px; border-radius: 10px; font-size: 0.9rem; font-weight: 600; background: var(--soft); }
 .action.primary { color: var(--on-accent); background: var(--accent); }
-.action.wide { width: 100%; margin: 4px 0 8px; color: var(--accent); }
-#stops { margin: 0; padding: 0; list-style: none; }
+.action.wide { width: 100%; margin: 4px 0 8px; }
+.action.wide:not(.primary) { color: var(--accent); }
+#stops, .preview-stops { margin: 0; padding: 0; list-style: none; }
 .stop { display: flex; align-items: center; gap: 4px; }
 .stop .stop-name { margin-left: 6px; }
 .number, .pin {
@@ -124,6 +126,7 @@ button { cursor: pointer; border: 0; background: none; }
   background: var(--accent);
 }
 .pin { color: #fff; background: #14524a; border: 2px solid #fff; box-shadow: 0 1px 5px rgb(0 0 0 / 0.4); pointer-events: none; }
+.preview-stops .stop-name { display: flex; align-items: center; }
 .stop-name { flex: 1; min-width: 0; min-height: 44px; padding: 0; text-align: left; font-weight: 600; }
 .move { flex: none; width: 36px; min-height: 44px; padding: 0; font-size: 1.1rem; border-radius: 8px; }
 .move:disabled { opacity: 0.25; cursor: default; }
