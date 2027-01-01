@@ -1,0 +1,110 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  formatDistance,
+  formatDuration,
+  googleTransitUrl,
+  isInKorea,
+  legKey,
+  naverTransitUrl,
+  totals,
+  transitProvider,
+  type LegState,
+  type Stop,
+} from '../src/route';
+import { createQueue } from '../src/services';
+
+const seoul = { lat: 37.5547, lng: 126.9707, name: '서울역' };
+const gangnam = { lat: 37.4979, lng: 127.0276, name: '강남역 & 2번 출구' };
+const tokyo = { lat: 35.6812, lng: 139.7671, name: '도쿄역' };
+
+describe('isInKorea', () => {
+  it.each([
+    ['서울', 37.55, 126.97, true],
+    ['제주', 33.45, 126.57, true],
+    ['부산 해운대', 35.16, 129.16, true],
+    ['독도', 37.24, 131.87, true],
+    ['쓰시마', 34.2, 129.29, false],
+    ['후쿠오카', 33.59, 130.4, false],
+    ['도쿄', 35.68, 139.77, false],
+  ])('%s', (_name, lat, lng, expected) => expect(isInKorea({ lat, lng })).toBe(expected));
+});
+
+describe('totals', () => {
+  const stop = (p: typeof seoul, mode: Stop['mode']): Stop => ({ ...p, id: p.name, mode });
+  const done = (distance: number, duration: number): LegState => ({
+    status: 'done',
+    route: { distance, duration, path: [] },
+  });
+
+  it('adds walk and car legs, leaves out transit, and ignores the last stop’s mode', () => {
+    const stops = [stop(seoul, 'walk'), stop(gangnam, 'transit'), stop(tokyo, 'car'), stop(seoul, 'walk')];
+    const legs = new Map([
+      [legKey('walk', seoul, gangnam), done(1000, 600)],
+      [legKey('car', tokyo, seoul), done(500, 60)],
+    ]);
+    expect(totals(stops, legs)).toEqual({ distance: 1500, duration: 660, counted: 2, transit: 1, missing: 0 });
+  });
+
+  it('counts loading and failed legs as missing', () => {
+    const stops = [stop(seoul, 'walk'), stop(gangnam, 'car'), stop(tokyo, 'walk')];
+    const legs = new Map<string, LegState>([[legKey('walk', seoul, gangnam), { status: 'error' }]]);
+    expect(totals(stops, legs)).toMatchObject({ distance: 0, counted: 0, missing: 2 });
+  });
+});
+
+it('formats distance and time', () => {
+  expect(formatDistance(354)).toBe('350m');
+  expect(formatDistance(996)).toBe('1.0km');
+  expect(formatDistance(398_800)).toBe('399km');
+  expect(formatDuration(10)).toBe('1분');
+  expect(formatDuration(3600)).toBe('1시간');
+  expect(formatDuration(3599 * 2)).toBe('2시간');
+  expect(formatDuration(5400)).toBe('1시간 30분');
+});
+
+describe('transit links', () => {
+  it('uses Naver only when both ends are in Korea', () => {
+    expect(transitProvider(seoul, gangnam)).toBe('naver');
+    expect(transitProvider(seoul, tokyo)).toBe('google');
+    expect(transitProvider(tokyo, tokyo)).toBe('google');
+  });
+
+  it('builds the Google link', () => {
+    const url = new URL(googleTransitUrl(seoul, tokyo));
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      api: '1',
+      origin: '37.5547,126.9707',
+      destination: '35.6812,139.7671',
+      travelmode: 'transit',
+    });
+  });
+
+  it('builds the Naver links with escaped names', () => {
+    const ios = naverTransitUrl(seoul, gangnam, 'https://example.com', false);
+    expect(ios.startsWith('nmap://route/public?slat=37.5547&slng=126.9707&')).toBe(true);
+    expect(new URLSearchParams(ios.split('?')[1]).get('dname')).toBe('강남역 & 2번 출구');
+    const android = naverTransitUrl(seoul, gangnam, 'https://example.com', true);
+    expect(android).toMatch(/^intent:\/\/route\/public\?.*#Intent;scheme=nmap;.*package=com\.nhn\.android\.nmap;end$/);
+  });
+});
+
+describe('createQueue', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it('spaces out jobs and keeps going after a failure', async () => {
+    const queue = createQueue(1000);
+    const started: number[] = [];
+    const t0 = Date.now();
+    const job = (fail: boolean) => async () => {
+      started.push(Date.now() - t0);
+      if (fail) throw new Error('x');
+    };
+    const first = queue(job(true)).catch(() => 'failed');
+    const second = queue(job(false));
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await first).toBe('failed');
+    await second;
+    expect(started).toEqual([0, 1000]);
+  });
+});
