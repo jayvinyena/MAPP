@@ -24,6 +24,32 @@
         <div id="summary" aria-live="polite"></div>
       </header>
       <ol id="stops"></ol>
+      <div id="ai" hidden>
+        <h2 class="section">AI에게 제안받기</h2>
+        <p id="ai-status" role="status"></p>
+        <form id="ai-key">
+          <p class="note">
+            구글 계정으로 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">무료 Gemini 키</a>를 만들어 붙여넣으세요.
+            키는 이 브라우저에만 저장되고 구글에만 보냅니다. 결제를 연결하지 않은 키를 쓰면 요금이 나오지 않습니다.
+          </p>
+          <div class="field">
+            <input id="ai-key-input" type="password" aria-label="Gemini 키" placeholder="Gemini 키" autocomplete="off" />
+            <button class="action primary" type="submit">저장</button>
+          </div>
+        </form>
+        <form id="ai-ask">
+          <textarea id="ai-wish" rows="2" maxlength="500" aria-label="원하는 여행" placeholder="예: 교토 하루, 많이 걷지 않게, 정원 위주로"></textarea>
+          <div class="actions">
+            <button id="ai-route" class="action primary" type="submit">노선 제안받기</button>
+            <button id="ai-places" class="action" type="button">지금 노선에 더할 장소</button>
+            <button id="ai-cancel" class="action" type="button" hidden>취소</button>
+          </div>
+          <p class="note">
+            적은 내용은 구글로 보내지고 서비스 개선에 쓰일 수 있습니다. 더할 장소를 물으면 지금 노선의 장소 이름도 보냅니다.
+            <button id="ai-forget" class="inline" type="button">키 지우기</button>
+          </p>
+        </form>
+      </div>
       <div id="routes" hidden></div>
     </section>
     <div id="toast" role="status" hidden></div>

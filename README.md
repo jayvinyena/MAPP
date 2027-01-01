@@ -1,6 +1,6 @@
 # MAPP
 
-목적지를 찍어 잇고 이동 거리와 시간을 재며, 여러 노선을 저장해 비교하는 모바일 웹앱입니다. API 키와 유료 서비스를 쓰지 않습니다.
+목적지를 찍어 잇고 이동 거리와 시간을 재며, 여러 노선을 저장해 비교하는 모바일 웹앱입니다. 유료 서비스를 쓰지 않으며, AI 제안을 쓸 때만 본인의 무료 Gemini 키가 필요합니다.
 
 ## 실행
 
@@ -18,6 +18,7 @@ npm run build    # dist/에 배포용 파일 생성
 | 지도 | [OpenFreeMap](https://openfreemap.org) | 출처 표시 |
 | 도보·차량 경로 | [FOSSGIS OSRM](https://routing.openstreetmap.de/about.html) | 초당 1건 이하, 출처와 지도 오류 신고 링크 표시 |
 | 장소 검색 | [Nominatim](https://operations.osmfoundation.org/policies/nominatim/) | 초당 1건 이하, 자동완성 금지 |
+| AI 제안(선택) | [Gemini API 무료 등급](https://ai.google.dev/gemini-api/docs/pricing) | 입력이 구글 서비스 개선에 쓰임 |
 | 길안내 | 네이버 지도 앱(국내), 구글 지도(해외) 열기 | 대중교통 거리와 시간은 합계에서 제외 |
 
 차량 시간에는 교통 상황이 반영되지 않습니다.
@@ -33,6 +34,12 @@ npm run build    # dist/에 배포용 파일 생성
 1. 공공기관 페이지가 방문 순서를 알려주는지
 2. 모든 장소가 OpenStreetMap에서 정확히 찾아지는지. 못 찾은 곳은 빼고 `skipped`에 적습니다.
 3. 구간마다 도보 경로가 나오고 직선거리와 크게 다르지 않은지
+
+## AI 제안
+
+사용자가 앱 화면에서 본인의 Gemini 키를 넣으면 브라우저가 구글에 직접 요청합니다. 키는 localStorage에만 저장되며 코드나 저장소, 빌드 환경에 넣지 않습니다.
+
+AI가 제안한 장소는 Nominatim에서 찾은 위치만 씁니다. 찾지 못했거나 AI가 말한 위치에서 5km 넘게 떨어진 곳은 빼고 사용자에게 알립니다.
 
 ## 배포 (Cloudflare Workers)
 
