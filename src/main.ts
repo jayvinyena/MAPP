@@ -13,6 +13,7 @@ import {
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import {
   MODE_LABEL,
+  difference,
   formatDistance,
   formatDuration,
   googleTransitUrl,
@@ -21,19 +22,33 @@ import {
   totals,
   transitProvider,
   type LatLng,
-  type LegState,
   type Mode,
   type Stop,
+  type Totals,
 } from './route';
 import { fetchRoute, reverseName, searchPlaces } from './services';
+import {
+  STORAGE_KEY,
+  copyRoute,
+  emptyRoute,
+  moveStop,
+  newId,
+  parse,
+  removeRoute,
+  serialize,
+  usedLegKeys,
+  type Route,
+} from './store';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const LINE_COLOR: Record<Mode, string> = { walk: '#d9480f', transit: '#6b7280', car: '#1c6dd0' };
 const isAndroid = /Android/i.test(navigator.userAgent);
 const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
 
-const stops: Stop[] = [];
-const legs = new Map<string, LegState>();
+let { book, legs } = parse(readStorage());
+/** The open route's stops. */
+let stops: Stop[] = currentRoute().stops;
+let comparing = false;
 const markers: Marker[] = [];
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -102,6 +117,7 @@ map.on('click', (e) => {
     .then((name) => {
       if (name) {
         stop.name = name;
+        save();
         render();
       }
     })
@@ -132,6 +148,7 @@ function lineData(): FeatureCollection {
 }
 
 function fitStops() {
+  if (stops.length === 1) map.easeTo({ center: [stops[0].lng, stops[0].lat], zoom: 14 });
   if (stops.length < 2) return;
   map.resize(); // The sheet may have just grown and shrunk the map.
   const bounds = new LngLatBounds();
@@ -141,79 +158,227 @@ function fitStops() {
 
 // ---- State ----
 
+function readStorage(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null; // Storage is blocked. save() tells the user.
+  }
+}
+
+let warned = false;
+function save() {
+  try {
+    localStorage.setItem(STORAGE_KEY, serialize(book, legs));
+  } catch {
+    if (!warned) toast('이 브라우저에 노선을 저장하지 못했습니다.');
+    warned = true;
+  }
+}
+
+function currentRoute(): Route {
+  return book.routes.find((r) => r.id === book.currentId)!;
+}
+
+function openRoute(id: string) {
+  book.currentId = id;
+  stops = currentRoute().stops;
+  comparing = false;
+  update();
+  $('sheet').scrollTop = 0;
+  fitStops();
+}
+
 function addStop(place: LatLng & { name: string }): Stop {
   const stop: Stop = {
-    id: crypto.randomUUID(),
+    id: newId(),
     name: place.name,
     lat: place.lat,
     lng: place.lng,
     mode: stops.at(-1)?.mode ?? 'walk',
   };
   stops.push(stop);
+  comparing = false;
   update();
   $('stops').lastElementChild?.scrollIntoView({ block: 'nearest' });
   return stop;
 }
 
+/** Call after any change to the routes. */
 function update() {
-  for (let i = 0; i < stops.length - 1; i++) loadLeg(stops[i], stops[i + 1]);
+  save();
+  for (let i = 0; i < stops.length - 1; i++) loadLeg(stops[i], stops[i + 1], true);
+  if (comparing) {
+    for (const route of book.routes) {
+      for (let i = 0; i < route.stops.length - 1; i++) loadLeg(route.stops[i], route.stops[i + 1], false);
+    }
+  }
   render();
 }
 
-function isWanted(key: string): boolean {
-  return stops.some((s, i) => i < stops.length - 1 && s.mode !== 'transit' && legKey(s.mode, s, stops[i + 1]) === key);
-}
+const shapesLoading = new Set<string>();
 
-function loadLeg(from: Stop, to: Stop) {
+/** Measures a leg, and with `shape` also fetches the line of one restored from storage. */
+function loadLeg(from: Stop, to: Stop, shape: boolean) {
   if (from.mode === 'transit') return;
   const key = legKey(from.mode, from, to);
-  if (legs.has(key)) return;
-  legs.set(key, { status: 'loading' });
-  fetchRoute(from.mode, from, to, () => isWanted(key))
+  const known = legs.get(key);
+  if (known?.status === 'done') {
+    if (!shape || known.route.path || shapesLoading.has(key)) return;
+    shapesLoading.add(key);
+  } else if (known) {
+    return;
+  } else {
+    legs.set(key, { status: 'loading' });
+  }
+  fetchRoute(from.mode, from, to, () => usedLegKeys(known ? [currentRoute()] : book.routes).has(key))
     .then((route) => {
       if (route) legs.set(key, { status: 'done', route });
-      else legs.delete(key);
+      else if (!known) legs.delete(key);
     })
-    .catch(() => legs.set(key, { status: 'error' }))
-    .finally(render);
+    .catch(() => {
+      // Saved numbers stay usable when only the line failed to load.
+      if (!known) legs.set(key, { status: 'error' });
+    })
+    .finally(() => {
+      shapesLoading.delete(key);
+      save();
+      render();
+    });
 }
 
 // ---- Rendering ----
 
 function render() {
-  renderSummary();
-  renderStops();
+  const name = $<HTMLInputElement>('route-name');
+  if (document.activeElement !== name) name.value = currentRoute().name;
+  name.hidden = comparing;
+  $('list-title').hidden = !comparing;
+  $('toggle').textContent = comparing ? '닫기' : `노선 비교 (${book.routes.length})`;
+  $('summary').hidden = comparing;
+  $('stops').hidden = comparing;
+  $('routes').hidden = !comparing;
+  if (comparing) {
+    renderRoutes();
+  } else {
+    renderSummary();
+    renderStops();
+  }
   renderMarkers();
   map.getSource<GeoJSONSource>('legs')?.setData(lineData());
 }
 
+function renderTotal(t: Totals): HTMLElement {
+  const line = el('p', 'total');
+  if (t.counted) line.append(el('strong', '', formatDistance(t.distance)), ` · ${formatDuration(t.duration)}`);
+  else line.textContent = t.missing ? '경로를 계산하지 못했거나 계산 중입니다' : '대중교통 노선';
+  return line;
+}
+
 function renderSummary() {
   const box = $('summary');
-  box.replaceChildren();
   if (stops.length < 2) {
-    box.append(
-      el('h1', '', stops.length ? '다음 목적지를 추가하세요' : '첫 목적지를 추가하세요'),
-      el('p', '', '검색하거나 지도를 누르면 추가됩니다.'),
+    box.replaceChildren(
+      el('p', 'total', stops.length ? '다음 목적지를 추가하세요' : '첫 목적지를 추가하세요'),
+      el('p', 'note', '검색하거나 지도를 누르면 추가됩니다.'),
     );
     return;
   }
   const t = totals(stops, legs);
-  const line = el('h1');
-  if (t.counted) line.append(el('strong', '', formatDistance(t.distance)), ` · ${formatDuration(t.duration)}`);
-  else line.textContent = t.missing ? '경로를 계산하지 못했거나 계산 중입니다' : '대중교통 노선';
-  box.append(line);
+  box.replaceChildren(renderTotal(t));
   const notes: string[] = [];
   if (t.transit) notes.push(`대중교통 ${t.transit}구간은 합계에서 제외`);
   if (t.counted && t.missing) notes.push(`아직 반영되지 않은 구간 ${t.missing}개`);
   if (stops.some((s, i) => i < stops.length - 1 && s.mode === 'car')) notes.push('차량 시간은 교통 상황 미반영');
-  if (notes.length) box.append(el('p', '', notes.join(' · ')));
+  if (notes.length) box.append(el('p', 'note', notes.join(' · ')));
+}
+
+function actionButton(label: string, key: string, onClick: () => void): HTMLButtonElement {
+  const button = el('button', 'action', label);
+  button.type = 'button';
+  button.dataset.key = key;
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+/** Rebuilds a container without losing keyboard focus. */
+function rebuild(box: HTMLElement, children: HTMLElement[]) {
+  const focused = document.activeElement?.getAttribute('data-key');
+  box.replaceChildren(...children);
+  if (focused) box.querySelector<HTMLElement>(`[data-key="${focused}"]`)?.focus({ preventScroll: true });
+}
+
+function renderRoutes() {
+  const base = totals(stops, legs);
+  const cards = book.routes.map((route) => {
+    const isOpen = route.id === book.currentId;
+    const t = totals(route.stops, legs);
+    const card = el('article', isOpen ? 'card open' : 'card');
+    const title = el('h2', '', route.name);
+    if (isOpen) title.append(el('span', 'badge', '열려 있음'));
+    card.append(title);
+    if (route.stops.length < 2) {
+      card.append(el('p', 'note', route.stops.length ? '목적지 1곳' : '목적지 없음'));
+    } else {
+      card.append(renderTotal(t));
+      const gap = isOpen ? null : difference(t, base);
+      if (gap) card.append(el('p', 'gap', `열린 노선보다 ${describeGap(gap)}`));
+      const parts = (['walk', 'car'] as const)
+        .filter((m) => t.byMode[m].distance)
+        .map((m) => `${MODE_LABEL[m]} ${formatDistance(t.byMode[m].distance)}, ${formatDuration(t.byMode[m].duration)}`);
+      if (t.transit) parts.push(`대중교통 ${t.transit}구간 제외`);
+      if (t.counted && t.missing) parts.push(`미반영 ${t.missing}구간`);
+      if (parts.length) card.append(el('p', 'note', parts.join(' · ')));
+      card.append(el('p', 'via', route.stops.map((s) => s.name).join(' → ')));
+    }
+    const actions = el('div', 'actions');
+    const open = actionButton('열기', `open-${route.id}`, () => openRoute(route.id));
+    open.classList.add('primary');
+    const copy = actionButton('복제', `copy-${route.id}`, () => {
+      const made = copyRoute(route);
+      book.routes.splice(book.routes.indexOf(route) + 1, 0, made);
+      openRoute(made.id);
+    });
+    const remove = actionButton('삭제', `delete-${route.id}`, () => deleteRoute(route));
+    for (const b of [open, copy, remove]) b.setAttribute('aria-label', `${route.name} ${b.textContent}`);
+    actions.append(open, copy, remove);
+    card.append(actions);
+    return card;
+  });
+  const add = actionButton('새 노선 만들기', 'new-route', () => {
+    const blank = book.routes.find((r) => !r.stops.length);
+    if (!blank) book.routes.push(emptyRoute(book.routes));
+    openRoute((blank ?? book.routes.at(-1)!).id);
+  });
+  add.classList.add('wide');
+  rebuild($('routes'), [...cards, add]);
+}
+
+function describeGap({ distance, duration }: { distance: number; duration: number }): string {
+  const far = Math.abs(distance) < 50 ? '거리 비슷' : `${formatDistance(Math.abs(distance))} ${distance > 0 ? '김' : '짧음'}`;
+  const slow = Math.abs(duration) < 30 ? '시간 비슷' : `${formatDuration(Math.abs(duration))} ${duration > 0 ? '더 걸림' : '덜 걸림'}`;
+  return `${far}, ${slow}`;
+}
+
+function deleteRoute(route: Route) {
+  const before = { routes: [...book.routes], currentId: book.currentId };
+  book = removeRoute(book, route.id);
+  stops = currentRoute().stops;
+  update();
+  toast(`${route.name} 노선을 삭제했습니다.`, {
+    label: '되돌리기',
+    run: () => {
+      // Keep any route made since the delete.
+      const added = book.routes.filter((r) => r.stops.length && !before.routes.includes(r));
+      book = { routes: [...before.routes, ...added], currentId: before.currentId };
+      stops = currentRoute().stops;
+      update();
+    },
+  });
 }
 
 function renderStops() {
-  const focused = document.activeElement?.getAttribute('data-key');
-  const list = $('stops');
-  list.replaceChildren();
-  stops.forEach((stop, i) => {
+  const items = stops.map((stop, i) => {
     const item = el('li');
     const row = el('div', 'stop');
     const name = el('button', 'stop-name', stop.name);
@@ -227,12 +392,29 @@ function renderStops() {
       stops.splice(stops.indexOf(stop), 1);
       update();
     });
-    row.append(el('span', 'number', String(i + 1)), name, remove);
+    const up = moveButton(stop, i, -1);
+    const down = moveButton(stop, i, 1);
+    row.append(el('span', 'number', String(i + 1)), name);
+    if (stops.length > 1) row.append(up, down);
+    row.append(remove);
     item.append(row);
     if (i < stops.length - 1) item.append(renderLeg(stop, stops[i + 1]));
-    list.append(item);
+    return item;
   });
-  if (focused) list.querySelector<HTMLElement>(`[data-key="${focused}"]`)?.focus({ preventScroll: true });
+  rebuild($('stops'), items);
+}
+
+function moveButton(stop: Stop, index: number, step: -1 | 1): HTMLButtonElement {
+  const button = el('button', 'move', step < 0 ? '↑' : '↓');
+  button.type = 'button';
+  button.dataset.key = `${step < 0 ? 'up' : 'down'}-${stop.id}`;
+  button.setAttribute('aria-label', `${stop.name} ${step < 0 ? '위로' : '아래로'} 옮기기`);
+  button.disabled = !stops[index + step];
+  button.addEventListener('click', () => {
+    moveStop(stops, index, index + step);
+    update();
+  });
+  return button;
 }
 
 function renderLeg(from: Stop, to: Stop): HTMLElement {
@@ -291,7 +473,10 @@ function renderTransitLink(from: Stop, to: Stop): HTMLElement {
     } else if (isIOS) {
       // iOS gives no signal when the app is missing, so offer the store if we are still visible.
       setTimeout(() => {
-        if (!document.hidden) toast('열리지 않으면 네이버 지도 앱을 설치해 주세요.', 'https://apps.apple.com/kr/app/id311867728');
+        if (!document.hidden) toast('열리지 않으면 네이버 지도 앱을 설치해 주세요.', {
+          label: 'App Store 열기',
+          href: 'https://apps.apple.com/kr/app/id311867728',
+        });
       }, 1500);
     }
   });
@@ -307,13 +492,21 @@ function renderMarkers() {
 }
 
 let toastTimer = 0;
-function toast(message: string, href?: string) {
+function toast(message: string, action?: { label: string } & ({ href: string } | { run: () => void })) {
   const box = $('toast');
   box.replaceChildren(message);
-  if (href) {
-    const link = el('a', '', 'App Store 열기');
-    link.href = href;
+  if (action && 'href' in action) {
+    const link = el('a', '', action.label);
+    link.href = action.href;
     box.append(' ', link);
+  } else if (action) {
+    const button = el('button', '', action.label);
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      box.hidden = true;
+      action.run();
+    });
+    box.append(' ', button);
   }
   box.hidden = false;
   clearTimeout(toastTimer);
@@ -345,8 +538,7 @@ $<HTMLFormElement>('search').addEventListener('submit', async (e) => {
           input.value = '';
           input.blur();
           closeResults();
-          if (stops.length > 1) fitStops();
-          else map.easeTo({ center: [place.lng, place.lat], zoom: 14 });
+          fitStops();
         });
         item.append(button);
         return item;
@@ -372,4 +564,26 @@ document.addEventListener('pointerdown', (e) => {
   if (!$('search').contains(e.target as Node)) closeResults();
 });
 
-render();
+// ---- Route name and view switch ----
+
+const nameInput = $<HTMLInputElement>('route-name');
+nameInput.addEventListener('input', () => {
+  const name = nameInput.value.trim();
+  if (!name) return; // Keep the old name until a new one is typed.
+  currentRoute().name = name;
+  save();
+});
+nameInput.addEventListener('change', render);
+nameInput.addEventListener('blur', render);
+nameInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing) nameInput.blur();
+});
+
+$('toggle').addEventListener('click', () => {
+  comparing = !comparing;
+  update();
+  $('sheet').scrollTop = 0;
+});
+
+update();
+fitStops();

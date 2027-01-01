@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  difference,
   formatDistance,
   formatDuration,
   googleTransitUrl,
@@ -42,13 +43,32 @@ describe('totals', () => {
       [legKey('walk', seoul, gangnam), done(1000, 600)],
       [legKey('car', tokyo, seoul), done(500, 60)],
     ]);
-    expect(totals(stops, legs)).toEqual({ distance: 1500, duration: 660, counted: 2, transit: 1, missing: 0 });
+    expect(totals(stops, legs)).toEqual({
+      distance: 1500,
+      duration: 660,
+      byMode: { walk: { distance: 1000, duration: 600 }, car: { distance: 500, duration: 60 } },
+      counted: 2,
+      transit: 1,
+      missing: 0,
+    });
   });
 
   it('counts loading and failed legs as missing', () => {
     const stops = [stop(seoul, 'walk'), stop(gangnam, 'car'), stop(tokyo, 'walk')];
     const legs = new Map<string, LegState>([[legKey('walk', seoul, gangnam), { status: 'error' }]]);
     expect(totals(stops, legs)).toMatchObject({ distance: 0, counted: 0, missing: 2 });
+  });
+
+  it('compares only routes that cover the same kinds of legs', () => {
+    const legs = new Map([
+      [legKey('walk', seoul, gangnam), done(1000, 600)],
+      [legKey('car', seoul, gangnam), done(1200, 100)],
+    ]);
+    const walk = totals([stop(seoul, 'walk'), stop(gangnam, 'walk')], legs);
+    const car = totals([stop(seoul, 'car'), stop(gangnam, 'walk')], legs);
+    const withTransit = totals([stop(seoul, 'walk'), stop(gangnam, 'transit'), stop(tokyo, 'walk')], legs);
+    expect(difference(car, walk)).toEqual({ distance: 200, duration: -480 });
+    expect(difference(withTransit, walk)).toBeNull();
   });
 });
 
