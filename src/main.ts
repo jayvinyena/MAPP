@@ -16,13 +16,14 @@ import {
   difference,
   formatDistance,
   formatDuration,
-  googleTransitUrl,
+  googleMapsUrl,
   legKey,
-  naverTransitUrl,
+  naverMapUrl,
   totals,
-  transitProvider,
+  mapProvider,
   type LatLng,
   type Mode,
+  type RoutedMode,
   type Stop,
   type Totals,
 } from './route';
@@ -433,13 +434,14 @@ function renderLeg(from: Stop, to: Stop): HTMLElement {
     });
     modes.append(button);
   }
-  leg.append(modes, renderLegResult(from, to));
+  leg.append(modes);
+  if (from.mode !== 'transit') leg.append(renderLegResult(from, from.mode, to));
+  leg.append(renderMapLink(from, to));
   return leg;
 }
 
-function renderLegResult(from: Stop, to: Stop): HTMLElement {
-  if (from.mode === 'transit') return renderTransitLink(from, to);
-  const key = legKey(from.mode, from, to);
+function renderLegResult(from: Stop, mode: RoutedMode, to: Stop): HTMLElement {
+  const key = legKey(mode, from, to);
   const state = legs.get(key);
   if (state?.status === 'done') {
     return el('span', 'leg-result', `${formatDistance(state.route.distance)} · ${formatDuration(state.route.duration)}`);
@@ -456,16 +458,16 @@ function renderLegResult(from: Stop, to: Stop): HTMLElement {
   return el('span', 'leg-result pending', '계산 중');
 }
 
-function renderTransitLink(from: Stop, to: Stop): HTMLElement {
-  if (transitProvider(from, to) === 'google') {
-    const link = el('a', 'link', '구글 지도에서 보기');
-    link.href = googleTransitUrl(from, to);
+function renderMapLink(from: Stop, to: Stop): HTMLElement {
+  if (mapProvider(from, to) === 'google') {
+    const link = el('a', 'link', '구글 지도로 길안내');
+    link.href = googleMapsUrl(from.mode, from, to);
     link.target = '_blank';
     link.rel = 'noopener';
     return link;
   }
-  const link = el('a', 'link', '네이버 지도에서 보기');
-  link.href = naverTransitUrl(from, to, location.origin, isAndroid);
+  const link = el('a', 'link', '네이버 지도로 길안내');
+  link.href = naverMapUrl(from.mode, from, to, location.origin, isAndroid);
   link.addEventListener('click', (e) => {
     if (!isAndroid && !isIOS) {
       e.preventDefault();

@@ -108,24 +108,29 @@ export function formatDuration(seconds: number): string {
 }
 
 /** Naver covers Korea only, so any leg touching another country goes to Google. */
-export function transitProvider(from: LatLng, to: LatLng): 'naver' | 'google' {
+export function mapProvider(from: LatLng, to: LatLng): 'naver' | 'google' {
   return isInKorea(from) && isInKorea(to) ? 'naver' : 'google';
 }
 
-export function googleTransitUrl(from: LatLng, to: LatLng): string {
+const GOOGLE_MODE: Record<Mode, string> = { walk: 'walking', transit: 'transit', car: 'driving' };
+
+export function googleMapsUrl(mode: Mode, from: LatLng, to: LatLng): string {
   const q = new URLSearchParams({
     api: '1',
     origin: `${from.lat},${from.lng}`,
     destination: `${to.lat},${to.lng}`,
-    travelmode: 'transit',
+    travelmode: GOOGLE_MODE[mode],
   });
   return `https://www.google.com/maps/dir/?${q}`;
 }
 
 type Named = LatLng & { name: string };
 
+const NAVER_MODE: Record<Mode, string> = { walk: 'walk', transit: 'public', car: 'car' };
+
 /** Naver Map's app link. Android needs the intent form, which falls back to the Play Store. */
-export function naverTransitUrl(from: Named, to: Named, appName: string, android: boolean): string {
+export function naverMapUrl(mode: Mode, from: Named, to: Named, appName: string, android: boolean): string {
+  const path = `route/${NAVER_MODE[mode]}`;
   const query = Object.entries({
     slat: from.lat,
     slng: from.lng,
@@ -138,6 +143,6 @@ export function naverTransitUrl(from: Named, to: Named, appName: string, android
     .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
     .join('&');
   return android
-    ? `intent://route/public?${query}#Intent;scheme=nmap;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;package=com.nhn.android.nmap;end`
-    : `nmap://route/public?${query}`;
+    ? `intent://${path}?${query}#Intent;scheme=nmap;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;package=com.nhn.android.nmap;end`
+    : `nmap://${path}?${query}`;
 }

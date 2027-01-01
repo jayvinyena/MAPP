@@ -3,12 +3,12 @@ import {
   difference,
   formatDistance,
   formatDuration,
-  googleTransitUrl,
+  googleMapsUrl,
   isInKorea,
   legKey,
-  naverTransitUrl,
+  naverMapUrl,
   totals,
-  transitProvider,
+  mapProvider,
   type LegState,
   type Stop,
 } from '../src/route';
@@ -82,15 +82,15 @@ it('formats distance and time', () => {
   expect(formatDuration(5400)).toBe('1시간 30분');
 });
 
-describe('transit links', () => {
+describe('map app links', () => {
   it('uses Naver only when both ends are in Korea', () => {
-    expect(transitProvider(seoul, gangnam)).toBe('naver');
-    expect(transitProvider(seoul, tokyo)).toBe('google');
-    expect(transitProvider(tokyo, tokyo)).toBe('google');
+    expect(mapProvider(seoul, gangnam)).toBe('naver');
+    expect(mapProvider(seoul, tokyo)).toBe('google');
+    expect(mapProvider(tokyo, tokyo)).toBe('google');
   });
 
   it('builds the Google link', () => {
-    const url = new URL(googleTransitUrl(seoul, tokyo));
+    const url = new URL(googleMapsUrl('transit', seoul, tokyo));
     expect(Object.fromEntries(url.searchParams)).toEqual({
       api: '1',
       origin: '37.5547,126.9707',
@@ -99,11 +99,18 @@ describe('transit links', () => {
     });
   });
 
+  it('asks each app for the chosen mode', () => {
+    const google = (['walk', 'car'] as const).map((m) => new URL(googleMapsUrl(m, tokyo, tokyo)).searchParams.get('travelmode'));
+    expect(google).toEqual(['walking', 'driving']);
+    const naver = (['walk', 'car'] as const).map((m) => naverMapUrl(m, seoul, gangnam, 'x', false).split('?')[0]);
+    expect(naver).toEqual(['nmap://route/walk', 'nmap://route/car']);
+  });
+
   it('builds the Naver links with escaped names', () => {
-    const ios = naverTransitUrl(seoul, gangnam, 'https://example.com', false);
+    const ios = naverMapUrl('transit', seoul, gangnam, 'https://example.com', false);
     expect(ios.startsWith('nmap://route/public?slat=37.5547&slng=126.9707&')).toBe(true);
     expect(new URLSearchParams(ios.split('?')[1]).get('dname')).toBe('강남역 & 2번 출구');
-    const android = naverTransitUrl(seoul, gangnam, 'https://example.com', true);
+    const android = naverMapUrl('transit', seoul, gangnam, 'https://example.com', true);
     expect(android).toMatch(/^intent:\/\/route\/public\?.*#Intent;scheme=nmap;.*package=com\.nhn\.android\.nmap;end$/);
   });
 });
