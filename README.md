@@ -18,8 +18,16 @@ npm run build    # dist/에 배포용 파일 생성
 | 지도 | [OpenFreeMap](https://openfreemap.org) | 출처 표시 |
 | 도보·차량 경로 | [FOSSGIS OSRM](https://routing.openstreetmap.de/about.html) | 초당 1건 이하, 출처와 지도 오류 신고 링크 표시 |
 | 장소 검색 | [Nominatim](https://operations.osmfoundation.org/policies/nominatim/) | 초당 1건 이하, 자동완성 금지 |
-| 대중교통 | 네이버 지도 앱(국내), 구글 지도(해외) 열기 | 거리와 시간은 합계에서 제외 |
+| 길안내 | 네이버 지도 앱(국내), 구글 지도(해외) 열기 | 대중교통 거리와 시간은 합계에서 제외 |
 
 차량 시간에는 교통 상황이 반영되지 않습니다.
 
 노선은 사용하는 브라우저(localStorage)에만 저장됩니다. 브라우저 데이터를 지우면 함께 사라지고, 다른 기기와 공유되지 않습니다.
+
+## 배포 (Cloudflare Workers)
+
+1. Cloudflare 대시보드의 Workers & Pages에서 Create application을 누르고 GitHub의 이 저장소를 연결합니다.
+2. 이름은 `mapp`으로 둡니다. `wrangler.jsonc`의 `name`과 다르면 빌드가 실패합니다.
+3. Build command는 `npm run build`, Deploy command는 기본값 `npx wrangler deploy`로 둡니다.
+
+이후 main에 병합할 때마다 자동으로 배포됩니다. 배포된 주소는 아는 사람이면 누구나 열 수 있지만, 노선은 각자의 브라우저에만 저장됩니다.
