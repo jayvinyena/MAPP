@@ -29,6 +29,14 @@ export type LegState =
 
 export const MODE_LABEL: Record<Mode, string> = { walk: '도보', transit: '대중교통', car: '차량' };
 
+export function metresBetween(a: LatLng, b: LatLng): number {
+  const rad = Math.PI / 180;
+  const h =
+    Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 +
+    Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lng - a.lng) * rad) / 2) ** 2;
+  return 12_742_000 * Math.asin(Math.sqrt(h));
+}
+
 /** Approximate bounds of South Korea, cutting out Tsushima and Kyushu. */
 export function isInKorea({ lat, lng }: LatLng): boolean {
   if (lat < 33 || lat > 38.65 || lng < 124.5 || lng > 132) return false;

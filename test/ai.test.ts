@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AiError, buildPrompt, errorKind, locate, metresBetween, parseSuggestion, type AiPlace } from '../src/ai';
-import type { Place } from '../src/services';
+import { AiError, buildPrompt, errorKind, locate, parseSuggestion, type AiPlace } from '../src/ai';
+import { metresBetween } from '../src/route';
+import type { Place } from '../src/search';
 
 const raw = { name: '금각사', localName: '金閣寺', city: '京都市', lat: 35.039, lng: 135.729, reason: '유명합니다.', modeToNext: 'transit' };
 const place: AiPlace = { ...raw, mode: 'transit' };
@@ -51,10 +52,10 @@ describe('locating places', () => {
     expect(search.mock.calls).toEqual([['金閣寺, 京都市'], ['金閣寺']]);
   });
 
-  it('retries a refused search and says when it could not check', async () => {
-    const once = vi.fn(async () => [hit(35.039, 135.729)]).mockRejectedValueOnce(new Error('HTTP 629'));
+  it('tries the name alone after a failed search and says when it could not check', async () => {
+    const once = vi.fn(async () => [hit(35.039, 135.729)]).mockRejectedValueOnce(new Error('HTTP 503'));
     expect((await locate(place, once, live)).status).toBe('found');
-    const never = vi.fn(async (): Promise<Place[]> => { throw new Error('HTTP 629'); });
+    const never = vi.fn(async (): Promise<Place[]> => { throw new Error('HTTP 503'); });
     expect(await locate(place, never, live)).toEqual({ status: 'failed' });
   });
 

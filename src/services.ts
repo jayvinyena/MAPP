@@ -1,4 +1,5 @@
 import type { LatLng, RoutedMode, RouteResult } from './route';
+import { mergePlaces, readArticles, type Place } from './search';
 
 /** Runs jobs one at a time, starting at most one per interval. */
 export function createQueue(intervalMs: number) {
@@ -20,9 +21,22 @@ export function createQueue(intervalMs: number) {
 const routing = createQueue(1100);
 const geocoding = createQueue(1100);
 
-async function getJson(url: string): Promise<any> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+class HttpError extends Error {
+  constructor(
+    status: number,
+    /** How long the server asks clients to wait. Null when it does not say. */
+    readonly retryAfterMs: number | null,
+  ) {
+    super(`HTTP ${status}`);
+  }
+}
+
+async function getJson(url: string, timeoutMs = 20_000): Promise<any> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) {
+    const seconds = Number.parseInt(res.headers.get('retry-after') ?? '', 10);
+    throw new HttpError(res.status, Number.isNaN(seconds) ? null : seconds * 1000);
+  }
   return res.json();
 }
 
@@ -47,36 +61,97 @@ export function fetchRoute(
   });
 }
 
-export interface Place extends LatLng {
-  name: string;
-  detail: string;
-}
-
 const NOMINATIM = 'https://nominatim.openstreetmap.org';
 
-export function searchPlaces(query: string): Promise<Place[]> {
-  return geocoding(async () => {
-    const q = new URLSearchParams({ q: query, format: 'jsonv2', limit: '6', 'accept-language': 'ko' });
-    const rows: any[] = await getJson(`${NOMINATIM}/search?${q}`);
-    return rows.map((r) => ({
-      name: r.name || r.display_name.split(',')[0],
-      detail: r.display_name,
-      lat: Number(r.lat),
-      lng: Number(r.lon),
-    }));
-  });
+const ATTEMPTS = 3;
+
+/**
+ * Nominatim's front server turns some requests away at random and asks for an immediate retry.
+ * That reply has no CORS header, so the browser reports it as a TypeError, like a dropped connection.
+ * Other failures (time-outs, rate limits) are not retried. Each attempt waits its turn in the queue.
+ */
+async function askNominatim(path: string): Promise<any> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await geocoding(() => getJson(NOMINATIM + path));
+    } catch (e) {
+      if (!(e instanceof TypeError) || attempt === ATTEMPTS) throw e;
+    }
+  }
 }
 
-export function reverseName({ lat, lng }: LatLng): Promise<string | null> {
-  return geocoding(async () => {
-    const q = new URLSearchParams({
-      lat: String(lat),
-      lon: String(lng),
-      format: 'jsonv2',
-      zoom: '18',
-      'accept-language': 'ko',
-    });
-    const r = await getJson(`${NOMINATIM}/reverse?${q}`);
-    return r.name || r.display_name?.split(',').slice(0, 2).join(',').trim() || null;
+/** Keeps answers until the page closes, as both services ask clients not to repeat queries. */
+function remember<T>(ask: (query: string) => Promise<T>) {
+  const answers = new Map<string, T>();
+  return async (query: string): Promise<T> => {
+    const known = answers.get(query);
+    if (known) return known;
+    const answer = await ask(query);
+    answers.set(query, answer);
+    return answer;
+  };
+}
+
+/** Searches the map data only. */
+export const searchPlaces = remember(async (query): Promise<Place[]> => {
+  const q = new URLSearchParams({ q: query, format: 'jsonv2', limit: '6', 'accept-language': 'ko' });
+  const rows: any[] = await askNominatim(`/search?${q}`);
+  return rows.map((r) => ({
+    // Some places hold several spellings, as in "오사카성;오사카 성".
+    name: (r.name || r.display_name.split(',')[0]).split(';')[0],
+    detail: r.display_name,
+    lat: Number(r.lat),
+    lng: Number(r.lon),
+  }));
+});
+
+const LONGEST_WAIT_MS = 3000;
+
+/** Korean Wikipedia knows places abroad by Korean names that the map data lacks. */
+const searchArticles = remember(async (query) => {
+  const q = new URLSearchParams({
+    action: 'query',
+    format: 'json',
+    formatversion: '2',
+    origin: '*',
+    generator: 'search',
+    gsrsearch: query,
+    gsrlimit: '8',
+    prop: 'coordinates|description',
+    colimit: 'max',
   });
+  const ask = async () => readArticles(await getJson(`https://ko.wikipedia.org/w/api.php?${q}`, 6000));
+  return ask().catch(async (e) => {
+    // People sharing one address share one limit, so a short wait is often enough.
+    if (!(e instanceof HttpError) || e.retryAfterMs === null || e.retryAfterMs > LONGEST_WAIT_MS) throw e;
+    await new Promise((r) => setTimeout(r, e.retryAfterMs!));
+    return ask();
+  });
+});
+
+/** Searches the map data and Wikipedia together. Fails only when nothing was found and one of them did not answer. */
+export async function searchEverywhere(query: string): Promise<Place[]> {
+  const [mapped, articles] = await Promise.allSettled([searchPlaces(query), searchArticles(query)]);
+  const places = mergePlaces(
+    query,
+    mapped.status === 'fulfilled' ? mapped.value : [],
+    articles.status === 'fulfilled' ? articles.value : [],
+  );
+  if (!places.length) {
+    if (mapped.status === 'rejected') throw mapped.reason;
+    if (articles.status === 'rejected') throw articles.reason;
+  }
+  return places;
+}
+
+export async function reverseName({ lat, lng }: LatLng): Promise<string | null> {
+  const q = new URLSearchParams({
+    lat: String(lat),
+    lon: String(lng),
+    format: 'jsonv2',
+    zoom: '18',
+    'accept-language': 'ko',
+  });
+  const r = await askNominatim(`/reverse?${q}`);
+  return r.name || r.display_name?.split(',').slice(0, 2).join(',').trim() || null;
 }

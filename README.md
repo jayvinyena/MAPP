@@ -18,8 +18,11 @@ npm run build    # dist/에 배포용 파일 생성
 | 지도 | [OpenFreeMap](https://openfreemap.org) | 출처 표시 |
 | 도보·차량 경로 | [FOSSGIS OSRM](https://routing.openstreetmap.de/about.html) | 초당 1건 이하, 출처와 지도 오류 신고 링크 표시 |
 | 장소 검색 | [Nominatim](https://operations.osmfoundation.org/policies/nominatim/) | 초당 1건 이하, 자동완성 금지 |
+| 장소 검색 보조 | [한국어 위키백과](https://www.mediawiki.org/wiki/API:Etiquette) | 검색 버튼을 눌렀을 때만 요청, 결과에 출처 표시 |
 | AI 제안(선택) | [Gemini API 무료 등급](https://ai.google.dev/gemini-api/docs/pricing) | 입력이 구글 서비스 개선에 쓰임 |
 | 길안내 | 네이버 지도 앱(국내), 구글 지도(해외) 열기 | 대중교통 거리와 시간은 합계에서 제외 |
+
+장소 검색은 Nominatim과 한국어 위키백과에 함께 묻습니다. 지도 데이터에 한국어 이름이 없는 해외 장소(예: 시부야역)를 위키백과가 채웁니다. Nominatim이 요청을 거절하면 1초 간격으로 두 번까지 다시 묻습니다.
 
 차량 시간에는 교통 상황이 반영되지 않습니다.
 
