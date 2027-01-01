@@ -1,0 +1,120 @@
+export type Mode = 'walk' | 'transit' | 'car';
+export type RoutedMode = Exclude<Mode, 'transit'>;
+
+export interface LatLng {
+  lat: number;
+  lng: number;
+}
+
+export interface Stop extends LatLng {
+  id: string;
+  name: string;
+  /** How to travel from this stop to the next one. */
+  mode: Mode;
+}
+
+export interface RouteResult {
+  /** metres */
+  distance: number;
+  /** seconds */
+  duration: number;
+  path: [number, number][];
+}
+
+export type LegState =
+  | { status: 'loading' }
+  | { status: 'error' }
+  | { status: 'done'; route: RouteResult };
+
+export const MODE_LABEL: Record<Mode, string> = { walk: '도보', transit: '대중교통', car: '차량' };
+
+/** Approximate bounds of South Korea, cutting out Tsushima and Kyushu. */
+export function isInKorea({ lat, lng }: LatLng): boolean {
+  if (lat < 33 || lat > 38.65 || lng < 124.5 || lng > 132) return false;
+  return !(lng > 129.1 && lat < 34.9);
+}
+
+export function legKey(mode: RoutedMode, from: LatLng, to: LatLng): string {
+  const p = ({ lat, lng }: LatLng) => `${lng.toFixed(6)},${lat.toFixed(6)}`;
+  return `${mode}:${p(from)};${p(to)}`;
+}
+
+export interface Totals {
+  distance: number;
+  duration: number;
+  /** Legs counted in the totals. */
+  counted: number;
+  /** Transit legs, which are never counted. */
+  transit: number;
+  /** Walk and car legs still loading or failed. */
+  missing: number;
+}
+
+export function totals(stops: Stop[], legs: ReadonlyMap<string, LegState>): Totals {
+  const sum: Totals = { distance: 0, duration: 0, counted: 0, transit: 0, missing: 0 };
+  for (let i = 0; i < stops.length - 1; i++) {
+    const { mode } = stops[i];
+    if (mode === 'transit') {
+      sum.transit++;
+      continue;
+    }
+    const leg = legs.get(legKey(mode, stops[i], stops[i + 1]));
+    if (leg?.status === 'done') {
+      sum.distance += leg.route.distance;
+      sum.duration += leg.route.duration;
+      sum.counted++;
+    } else {
+      sum.missing++;
+    }
+  }
+  return sum;
+}
+
+export function formatDistance(metres: number): string {
+  if (metres < 995) return `${Math.round(metres / 10) * 10}m`;
+  const km = metres / 1000;
+  return km < 99.95 ? `${km.toFixed(1)}km` : `${Math.round(km).toLocaleString('ko-KR')}km`;
+}
+
+export function formatDuration(seconds: number): string {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (!h) return `${m}분`;
+  return m ? `${h}시간 ${m}분` : `${h}시간`;
+}
+
+/** Naver covers Korea only, so any leg touching another country goes to Google. */
+export function transitProvider(from: LatLng, to: LatLng): 'naver' | 'google' {
+  return isInKorea(from) && isInKorea(to) ? 'naver' : 'google';
+}
+
+export function googleTransitUrl(from: LatLng, to: LatLng): string {
+  const q = new URLSearchParams({
+    api: '1',
+    origin: `${from.lat},${from.lng}`,
+    destination: `${to.lat},${to.lng}`,
+    travelmode: 'transit',
+  });
+  return `https://www.google.com/maps/dir/?${q}`;
+}
+
+type Named = LatLng & { name: string };
+
+/** Naver Map's app link. Android needs the intent form, which falls back to the Play Store. */
+export function naverTransitUrl(from: Named, to: Named, appName: string, android: boolean): string {
+  const query = Object.entries({
+    slat: from.lat,
+    slng: from.lng,
+    sname: from.name,
+    dlat: to.lat,
+    dlng: to.lng,
+    dname: to.name,
+    appname: appName,
+  })
+    .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+    .join('&');
+  return android
+    ? `intent://route/public?${query}#Intent;scheme=nmap;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;package=com.nhn.android.nmap;end`
+    : `nmap://route/public?${query}`;
+}
