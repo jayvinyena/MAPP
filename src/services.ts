@@ -80,6 +80,12 @@ function fetchTrip(from: LatLng, to: LatLng, wanted: () => boolean): Promise<Rou
       toPlace: `${to.lat},${to.lng}`,
       time: departureTime(from),
       maxItineraries: '5',
+      // In seconds. The server walks 15 minutes to a stop by default. When no stop is that near, as at
+      // the Sapporo beer museum, it goes round by far-off cities instead.
+      maxPreTransitTime: '1800',
+      maxPostTransitTime: '1800',
+      // Long walks are asked for too, to drop rides that are slower than walking.
+      maxDirectTime: '5400',
       detailedTransfers: 'false',
       language: 'ko',
     });

@@ -55,6 +55,9 @@ export function usedLegKeys(routes: readonly Route[]): Set<string> {
   return keys;
 }
 
+/** Raise this when transit is worked out differently, so that saved routes are measured again. */
+const TRANSIT_VERSION = 2;
+
 /** Saves distances but not line shapes, which would fill the browser's small storage. */
 export function serialize(book: Book, legs: ReadonlyMap<string, LegState>): string {
   const measured: Record<string, [distance: number, duration: number, lines?: string[]]> = {};
@@ -64,7 +67,7 @@ export function serialize(book: Book, legs: ReadonlyMap<string, LegState>): stri
     const { distance, duration, lines } = leg.route;
     measured[key] = lines ? [distance, duration, lines] : [distance, duration];
   }
-  return JSON.stringify({ ...book, legs: measured });
+  return JSON.stringify({ ...book, legs: measured, transitVersion: TRANSIT_VERSION });
 }
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -93,6 +96,7 @@ export function parse(text: string | null): { book: Book; legs: Map<string, LegS
     .map((r: any) => ({ id: r.id, name: r.name, stops: r.stops.map(parseStop).filter(Boolean) }));
   if (!routes.length) routes.push(emptyRoute([]));
   for (const [key, value] of Object.entries(raw?.legs ?? {})) {
+    if (key.startsWith('transit:') && raw.transitVersion !== TRANSIT_VERSION) continue;
     if (Array.isArray(value) && isNumber(value[0]) && isNumber(value[1])) {
       const route: RouteResult = { distance: value[0], duration: value[1], path: null };
       if (Array.isArray(value[2])) route.lines = value[2].filter((v) => typeof v === 'string');

@@ -43,13 +43,36 @@ describe('readTrip', () => {
     expect(trip!.path).toHaveLength(4);
   });
 
-  it('ignores a bus line that wanders off, but trusts a railway’s', () => {
+  it('ignores a line that wanders off', () => {
     // Out to the far point and back, over a stop-to-stop trip of 0.01 degrees.
     const wander = { ...ride, routeShortName: '8100', legGeometry: { points: '_p~iF~ps|U_ulLnnqC_mqNvxq`@', precision: 5 } };
     const read = (mode: string) => readTrip({ itineraries: [{ duration: 1, transfers: 0, legs: [{ ...wander, mode }] }] })!;
     expect(read('TRAM').distance).toBeCloseTo(1112, 0);
     expect(read('TRAM').lines).toEqual(['8100번']);
-    expect(read('REGIONAL_RAIL').distance).toBeGreaterThan(100_000);
+    expect(read('REGIONAL_RAIL').distance).toBeCloseTo(1112, 0);
+  });
+
+  it('lets a railway wind more than a street', () => {
+    // 0.004 degrees past the stop and back, over a trip of 0.02.
+    const winding = { ...ride, from: at(37), to: at(37.02), legGeometry: { points: '_qy`F_ucfW_uC?~W?', precision: 5 } };
+    const read = (mode: string) => readTrip({ itineraries: [{ duration: 1, transfers: 0, legs: [{ ...winding, mode }] }] })!;
+    expect(read('REGIONAL_RAIL').distance).toBeCloseTo(1.4 * read('BUS').distance, 0);
+  });
+
+  it('names the operator and the destination when a train only has a serial number', () => {
+    const name = (leg: object) =>
+      readTrip({ itineraries: [{ duration: 1, transfers: 0, legs: [{ ...ride, mode: 'REGIONAL_RAIL', ...leg }] }] })!.lines;
+    const serial = { routeShortName: '9662391', routeId: 'jp-japan-rail_9662391' };
+    expect(name({ ...serial, agencyName: '名古屋市交通局', headsign: '藤が丘(愛知県)' })).toEqual(['나고야 지하철 藤が丘행']);
+    expect(name({ ...serial, agencyName: 'JR', headsign: '' })).toEqual(['JR']);
+    expect(name({ routeShortName: '北斗9号', routeId: 'jp-japan-rail_4388040', agencyName: 'JR' })).toEqual(['北斗9号']);
+    expect(name({ mode: 'BUS', routeShortName: '9401', routeId: 'kr_9401' })).toEqual(['9401번']);
+  });
+
+  it('walks when no ride is quicker', () => {
+    const answer = (duration: number) => ({ itineraries: [{ duration, transfers: 0, legs: [ride] }], direct: [{ duration: 2555, legs: [walk] }] });
+    expect(readTrip(answer(13_620))).toMatchObject({ duration: 2555, lines: [] });
+    expect(readTrip(answer(1980))).toMatchObject({ duration: 1980, lines: ['2호선'] });
   });
 
   it('falls back to walking, and to nothing', () => {
