@@ -14,12 +14,13 @@
   <body>
     <div id="map" aria-label="지도"></div>
     <form id="search" role="search">
+      <button id="search-go" type="submit" aria-label="검색"></button>
       <input id="query" type="search" placeholder="장소나 주소 검색" aria-label="장소나 주소 검색" autocomplete="off" enterkeyhint="search" />
-      <button type="submit">검색</button>
       <ul id="results" hidden></ul>
     </form>
     <section id="sheet" aria-label="여행 노선">
       <header>
+        <button id="handle" type="button" aria-label="목록 크게 보기" aria-expanded="false"></button>
         <div id="bar">
           <input id="route-name" aria-label="노선 이름" maxlength="40" autocomplete="off" enterkeyhint="done" />
           <h1 id="list-title" hidden>노선 비교</h1>
@@ -27,15 +28,18 @@
           <button id="toggle" type="button"></button>
         </div>
         <div id="summary" aria-live="polite"></div>
+        <div id="tools">
+          <button id="edit" type="button" hidden>편집</button>
+          <button id="send" type="button" aria-label="다른 기기로 보내기" hidden></button>
+        </div>
       </header>
       <button id="start-course" class="action primary wide" type="button" hidden>추천 코스로 시작하기</button>
       <ol id="stops"></ol>
-      <div id="open-all" hidden></div>
-      <button id="send" class="action wide" type="button" hidden>다른 기기로 보내기</button>
+      <div id="fine-print"></div>
       <aside id="install" hidden>
         <b>MAPP을 홈 화면에 추가하세요</b>
         <p id="install-how" class="note"></p>
-        <p id="install-move" class="note">홈 화면 앱은 노선을 따로 저장합니다. 지금 만든 노선은 "다른 기기로 보내기"에서 링크를 복사해 홈 화면 앱의 "비교" 화면에 붙여넣으세요.</p>
+        <p id="install-move" class="note">홈 화면 앱은 노선을 따로 저장합니다. 지금 만든 노선은 편집 옆의 공유 버튼을 눌러 링크를 복사해 홈 화면 앱의 "비교" 화면에 붙여넣으세요.</p>
         <div class="actions">
           <button id="install-add" class="action primary" type="button" hidden>홈 화면에 추가</button>
           <button id="install-close" class="action" type="button">다시 보지 않기</button>
