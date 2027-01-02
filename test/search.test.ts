@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { dropRepeats, kindOf, mergePlaces, readArticles, type Place } from '../src/search';
+import { dropRepeats, iconOf, kindOf, mergePlaces, readArticles, shortAddress, type Place } from '../src/search';
 
 const at = (name: string, lat = 0, lng = 0): Place => ({ name, detail: '', lat, lng });
 const names = (places: Place[]) => places.map((p) => p.name);
@@ -36,6 +36,24 @@ describe('telling same-named places apart', () => {
     const place = (kind: string, lat: number): Place => ({ ...at('서울역', lat, 126.97), kind });
     const found = [place('기차역', 37.5554), place('기차역', 37.5539), place('지하철역', 37.5561), place('지하철역', 37.5529), place('카페', 37.5554), place('카페', 37.5539)];
     expect(dropRepeats(found)).toEqual([found[0], found[2], found[4], found[5]]);
+  });
+});
+
+describe('describing a place', () => {
+  it('shortens the address, naming the country only abroad', () => {
+    const palace = { road: '율곡로', suburb: '종로1·2·3·4가동', borough: '종로구', city: '서울특별시', country: '대한민국', country_code: 'kr' };
+    expect(shortAddress({ address: palace })).toBe('서울특별시 종로구 율곡로');
+    const cafe = { quarter: '美浜', town: '자탄초', county: '나카가미 군', province: '오키나와현', country: '일본', country_code: 'jp' };
+    expect(shortAddress({ address: cafe })).toBe('일본 오키나와현 자탄초 美浜');
+    expect(shortAddress({ display_name: '오사카' })).toBe('오사카');
+    expect(shortAddress({ display_name: '어딘가', address: {} })).toBe('어딘가');
+  });
+
+  it('picks an icon, or a pin for anything else', () => {
+    expect(iconOf('지하철역')).toBe('train');
+    expect(iconOf('궁·성')).toBe('sight');
+    expect(iconOf('도로')).toBe('pin');
+    expect(iconOf(undefined)).toBe('pin');
   });
 });
 

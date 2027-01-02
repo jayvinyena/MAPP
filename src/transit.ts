@@ -47,14 +47,16 @@ const ON_STREETS = ['BUS', 'COACH', 'TRAM'];
 const MAX_DETOUR = 1.3;
 
 /** Rides come without a distance, so it is measured along the line on the map. */
-function readLeg(leg: any): { distance: number; path: Line } {
+function readLeg(leg: any): { distance: number; path: Line; rough: boolean } {
   const line = decodeLine(leg.legGeometry?.points ?? '', leg.legGeometry?.precision ?? 6);
   const stops: Line = [leg.from, ...(leg.intermediateStops ?? []), leg.to].map((p) => [p.lon, p.lat]);
   // Changes of train have no line. Some bus lines in Seoul run on past the stop and back,
   // which made one 5 km ride 24 km long, so those go from stop to stop instead.
   const broken = ON_STREETS.includes(leg.mode) && measure(line) > MAX_DETOUR * measure(stops);
   const path = line.length < 2 || broken ? stops : line;
-  return { distance: leg.distance ?? measure(path), path };
+  // Many lines come without their shape, as one point for each stop.
+  const rough = path === stops || (leg.mode !== 'WALK' && line.length <= stops.length);
+  return { distance: leg.distance ?? measure(path), path, rough };
 }
 
 function lineName(leg: any): string {
@@ -74,5 +76,12 @@ export function readTrip(data: any): RouteResult | null {
     duration: trip.duration,
     path: legs.flatMap((l: { path: Line }) => l.path),
     lines: trip.legs.filter((l: any) => l.mode !== 'WALK').map(lineName),
+    ...(legs.some((l: { rough: boolean }) => l.rough) && {
+      // Each part starts where the last one ended, so that the line has no gaps.
+      parts: legs.map(({ path, rough }: { path: Line; rough: boolean }, i: number) => ({
+        path: [...legs.slice(0, i).slice(-1).map((l: { path: Line }) => l.path.at(-1)!), ...path],
+        rough,
+      })),
+    }),
   };
 }
