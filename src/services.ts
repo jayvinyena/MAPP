@@ -1,5 +1,6 @@
-import type { LatLng, RoutedMode, RouteResult } from './route';
+import type { LatLng, Mode, RouteResult } from './route';
 import { mergePlaces, readArticles, type Place } from './search';
+import { departureTime, readTrip } from './transit';
 
 /** Runs jobs one at a time, starting at most one per interval. */
 export function createQueue(intervalMs: number) {
@@ -17,9 +18,11 @@ export function createQueue(intervalMs: number) {
   };
 }
 
-// Both public servers ask for at most one request per second.
+// The routing and geocoding servers ask for at most one request per second.
 const routing = createQueue(1100);
 const geocoding = createQueue(1100);
+// Transitous sets no rate, but asks to be told about more than some 720 requests a day.
+const timetables = createQueue(1100);
 
 class HttpError extends Error {
   constructor(
@@ -40,15 +43,16 @@ async function getJson(url: string, timeoutMs = 20_000): Promise<any> {
   return res.json();
 }
 
-const PROFILE: Record<RoutedMode, string> = { walk: 'routed-foot', car: 'routed-car' };
+const PROFILE: Record<Exclude<Mode, 'transit'>, string> = { walk: 'routed-foot', car: 'routed-car' };
 
 /** `wanted` is checked when the job's turn comes, so dropped legs cost no request. */
 export function fetchRoute(
-  mode: RoutedMode,
+  mode: Mode,
   from: LatLng,
   to: LatLng,
   wanted: () => boolean,
 ): Promise<RouteResult | null> {
+  if (mode === 'transit') return fetchTrip(from, to, wanted);
   return routing(async () => {
     if (!wanted()) return null;
     const data = await getJson(
@@ -58,6 +62,24 @@ export function fetchRoute(
     const route = data.routes?.[0];
     if (data.code !== 'Ok' || !route) throw new Error(data.code ?? 'NoRoute');
     return { distance: route.distance, duration: route.duration, path: route.geometry.coordinates };
+  });
+}
+
+/** Timetables from Transitous, for open-source, non-commercial apps only: https://transitous.org/api/ */
+function fetchTrip(from: LatLng, to: LatLng, wanted: () => boolean): Promise<RouteResult | null> {
+  return timetables(async () => {
+    if (!wanted()) return null;
+    const q = new URLSearchParams({
+      fromPlace: `${from.lat},${from.lng}`,
+      toPlace: `${to.lat},${to.lng}`,
+      time: departureTime(from),
+      maxItineraries: '5',
+      detailedTransfers: 'false',
+      language: 'ko',
+    });
+    const trip = readTrip(await getJson(`https://api.transitous.org/api/v6/plan?${q}`));
+    if (!trip) throw new Error('NoRoute');
+    return trip;
   });
 }
 

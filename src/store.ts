@@ -1,4 +1,4 @@
-import { legKey, type LegState, type Mode, type Stop } from './route';
+import { legKey, type LegState, type Mode, type RouteResult, type Stop } from './route';
 
 export interface Route {
   id: string;
@@ -44,13 +44,12 @@ export function moveStop(stops: Stop[], from: number, to: number): void {
   stops.splice(to, 0, ...stops.splice(from, 1));
 }
 
-/** Keys of every walk and car leg in these routes. */
+/** Keys of every leg in these routes. */
 export function usedLegKeys(routes: readonly Route[]): Set<string> {
   const keys = new Set<string>();
   for (const { stops } of routes) {
     for (let i = 0; i < stops.length - 1; i++) {
-      const { mode } = stops[i];
-      if (mode !== 'transit') keys.add(legKey(mode, stops[i], stops[i + 1]));
+      keys.add(legKey(stops[i].mode, stops[i], stops[i + 1]));
     }
   }
   return keys;
@@ -58,10 +57,12 @@ export function usedLegKeys(routes: readonly Route[]): Set<string> {
 
 /** Saves distances but not line shapes, which would fill the browser's small storage. */
 export function serialize(book: Book, legs: ReadonlyMap<string, LegState>): string {
-  const measured: Record<string, [number, number]> = {};
+  const measured: Record<string, [distance: number, duration: number, lines?: string[]]> = {};
   for (const key of usedLegKeys(book.routes)) {
     const leg = legs.get(key);
-    if (leg?.status === 'done') measured[key] = [leg.route.distance, leg.route.duration];
+    if (leg?.status !== 'done') continue;
+    const { distance, duration, lines } = leg.route;
+    measured[key] = lines ? [distance, duration, lines] : [distance, duration];
   }
   return JSON.stringify({ ...book, legs: measured });
 }
@@ -93,7 +94,9 @@ export function parse(text: string | null): { book: Book; legs: Map<string, LegS
   if (!routes.length) routes.push(emptyRoute([]));
   for (const [key, value] of Object.entries(raw?.legs ?? {})) {
     if (Array.isArray(value) && isNumber(value[0]) && isNumber(value[1])) {
-      legs.set(key, { status: 'done', route: { distance: value[0], duration: value[1], path: null } });
+      const route: RouteResult = { distance: value[0], duration: value[1], path: null };
+      if (Array.isArray(value[2])) route.lines = value[2].filter((v) => typeof v === 'string');
+      legs.set(key, { status: 'done', route });
     }
   }
   const currentId = routes.some((r) => r.id === raw?.currentId) ? raw.currentId : routes[0].id;

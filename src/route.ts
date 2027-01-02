@@ -1,5 +1,4 @@
 export type Mode = 'walk' | 'transit' | 'car';
-export type RoutedMode = Exclude<Mode, 'transit'>;
 
 export interface LatLng {
   lat: number;
@@ -20,6 +19,8 @@ export interface RouteResult {
   duration: number;
   /** Null when only the numbers were restored from storage. */
   path: [number, number][] | null;
+  /** Trains and buses taken, in order. Only on transit legs, and empty when walking is the way to go. */
+  lines?: string[];
 }
 
 export type LegState =
@@ -43,7 +44,7 @@ export function isInKorea({ lat, lng }: LatLng): boolean {
   return !(lng > 129.1 && lat < 34.9);
 }
 
-export function legKey(mode: RoutedMode, from: LatLng, to: LatLng): string {
+export function legKey(mode: Mode, from: LatLng, to: LatLng): string {
   const p = ({ lat, lng }: LatLng) => `${lng.toFixed(6)},${lat.toFixed(6)}`;
   return `${mode}:${p(from)};${p(to)}`;
 }
@@ -51,12 +52,10 @@ export function legKey(mode: RoutedMode, from: LatLng, to: LatLng): string {
 export interface Totals {
   distance: number;
   duration: number;
-  byMode: Record<RoutedMode, { distance: number; duration: number }>;
+  byMode: Record<Mode, { distance: number; duration: number }>;
   /** Legs counted in the totals. */
   counted: number;
-  /** Transit legs, which are never counted. */
-  transit: number;
-  /** Walk and car legs still loading or failed. */
+  /** Legs still loading or failed. */
   missing: number;
 }
 
@@ -64,17 +63,16 @@ export function totals(stops: Stop[], legs: ReadonlyMap<string, LegState>): Tota
   const sum: Totals = {
     distance: 0,
     duration: 0,
-    byMode: { walk: { distance: 0, duration: 0 }, car: { distance: 0, duration: 0 } },
+    byMode: {
+      walk: { distance: 0, duration: 0 },
+      transit: { distance: 0, duration: 0 },
+      car: { distance: 0, duration: 0 },
+    },
     counted: 0,
-    transit: 0,
     missing: 0,
   };
   for (let i = 0; i < stops.length - 1; i++) {
     const { mode } = stops[i];
-    if (mode === 'transit') {
-      sum.transit++;
-      continue;
-    }
     const leg = legs.get(legKey(mode, stops[i], stops[i + 1]));
     if (leg?.status === 'done') {
       sum.distance += leg.route.distance;
@@ -89,9 +87,9 @@ export function totals(stops: Stop[], legs: ReadonlyMap<string, LegState>): Tota
   return sum;
 }
 
-/** The gap to another route, or null when the two totals don't cover comparable legs. */
+/** The gap to another route, or null while either total is incomplete. */
 export function difference(a: Totals, base: Totals): { distance: number; duration: number } | null {
-  if (!a.counted || !base.counted || a.missing || base.missing || a.transit !== base.transit) return null;
+  if (!a.counted || !base.counted || a.missing || base.missing) return null;
   // Subtract the rounded figures, so the gap matches the two totals on screen.
   const metres = (m: number) => (m < 995 ? Math.round(m / 10) * 10 : Math.round(m / 100) * 100);
   const wholeMinutes = (s: number) => Math.round(s / 60) * 60;
