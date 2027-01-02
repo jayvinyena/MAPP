@@ -20,9 +20,13 @@ import {
   googleMapsUrl,
   legKey,
   naverMapUrl,
+  naverWebUrl,
   totals,
+  mapParts,
   mapProvider,
+  wholeIn,
   type LatLng,
+  type MapPart,
   type Mode,
   type Stop,
   type Totals,
@@ -59,6 +63,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const LINE_COLOR: Record<Mode, string> = { walk: '#d9480f', transit: '#6b7280', car: '#1c6dd0' };
 const isAndroid = /Android/i.test(navigator.userAgent);
 const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+const isPhone = isAndroid || isIOS;
 
 let { book, legs } = parse(readStorage());
 /** The open route's stops. */
@@ -409,6 +414,7 @@ function render() {
   $('ai-places').hidden = !stops.length;
   $('stops').hidden = view !== 'route';
   renderInstall();
+  renderOpenAll();
   $('send').hidden = view !== 'route' || !stops.length;
   $('routes').hidden = view === 'route' || (suggesting && suggestTab === 'ai');
   if (preview) {
@@ -769,23 +775,72 @@ function renderLegResult(from: Stop, to: Stop): HTMLElement {
 }
 
 function renderMapLink(from: Stop, to: Stop): HTMLElement {
-  if (mapProvider(from, to) === 'google') {
-    const link = el('a', 'link', '구글 지도로 길안내');
-    link.href = googleMapsUrl(from.mode, from, to);
+  const provider = mapProvider(from, to);
+  return mapLink({ provider, mode: from.mode, stops: [from, to] }, `${MAP_NAME[provider]}로 길안내`, 'link');
+}
+
+const MAP_NAME: Record<MapPart['provider'], string> = { naver: '네이버 지도', google: '구글 지도' };
+
+/** The whole route in as few links as the map apps allow. Two stops need none: their leg has its own. */
+function renderOpenAll() {
+  const box = $('open-all');
+  box.hidden = view !== 'route' || stops.length < 3;
+  if (box.hidden) return;
+  const parts = mapParts(stops, isPhone);
+  const estimate = '여기 나온 거리와 시간은 예상치입니다. 실제 값은 지도 앱에서 확인하세요.';
+  if (parts.length === 1) {
+    const link = mapLink(parts[0], `전체 노선을 ${MAP_NAME[parts[0].provider]}로 열기`, 'action wide');
+    link.dataset.key = 'open-all-0';
+    rebuild(box, [link, el('p', 'note', estimate)]);
+    return;
+  }
+  const range = (part: MapPart) => `${part.start + 1}~${part.start + part.stops.length}번`;
+  const children: HTMLElement[] = [el('h2', 'section', '전체 노선을 지도 앱으로 열기')];
+  // Travelling one way throughout is the only way to see a mixed or transit route whole.
+  const wholes = (['walk', 'car'] as const)
+    .map((mode) => wholeIn(mode, stops, isPhone))
+    .filter((whole) => whole.length < parts.length);
+  if (wholes.length) {
+    children.push(el('p', 'note', '지도 앱은 대중교통이나 섞인 이동 수단을 이어서 열지 못합니다. 코스 전체는 도보나 차량 하나로 볼 수 있습니다.'));
+    for (const whole of wholes) {
+      for (const part of whole) {
+        const places = whole.length > 1 ? ` (${range(part)})` : '';
+        const link = mapLink(part, `전체를 ${part.mode === 'car' ? '차량으로' : '도보로'} 보기${places} · ${MAP_NAME[part.provider]}`, 'action wide');
+        link.dataset.key = `whole-${part.mode}-${part.start}`;
+        children.push(link);
+      }
+    }
+  }
+  const several = parts.filter((part) => part.stops.length > 2);
+  if (several.length) {
+    children.push(el('p', 'note', wholes.length ? '고른 이동 수단대로 나눠 열기' : `장소가 많아 ${parts.length}번에 나눠 엽니다.`));
+    parts.forEach((part, i) => {
+      const link = mapLink(part, `${range(part)} ${MODE_LABEL[part.mode]} · ${MAP_NAME[part.provider]}`, 'action wide');
+      link.dataset.key = `open-all-${i}`;
+      children.push(link);
+    });
+  }
+  children.push(el('p', 'note', estimate));
+  rebuild(box, children);
+}
+
+function mapLink({ provider, mode, stops }: Omit<MapPart, 'start'>, label: string, className: string): HTMLAnchorElement {
+  const link = el('a', className, label);
+  if (provider === 'google') {
+    link.href = googleMapsUrl(mode, stops);
     link.target = '_blank';
     link.rel = 'noopener';
     return link;
   }
-  const link = el('a', 'link', '네이버 지도로 길안내');
-  link.href = naverMapUrl(from.mode, from, to, location.origin, isAndroid);
-  link.addEventListener('click', (e) => {
-    if (!isAndroid && !isIOS) {
-      e.preventDefault();
-      toast('네이버 지도 길안내는 휴대폰 앱에서 열립니다.', {
-        label: '휴대폰으로 노선 보내기',
-        run: () => openShare([currentRoute()]),
-      });
-    } else if (isIOS) {
+  if (!isPhone) {
+    link.href = naverWebUrl(mode, stops);
+    link.target = '_blank';
+    link.rel = 'noopener';
+    return link;
+  }
+  link.href = naverMapUrl(mode, stops, location.origin, isAndroid);
+  if (isIOS) {
+    link.addEventListener('click', () => {
       // iOS gives no signal when the app is missing, so offer the store if we are still visible.
       setTimeout(() => {
         if (!document.hidden) toast('열리지 않으면 네이버 지도 앱을 설치해 주세요.', {
@@ -793,8 +848,8 @@ function renderMapLink(from: Stop, to: Stop): HTMLElement {
           href: 'https://apps.apple.com/kr/app/id311867728',
         });
       }, 1500);
-    }
-  });
+    });
+  }
   return link;
 }
 
