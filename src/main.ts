@@ -58,6 +58,7 @@ import {
   rememberPlan,
   splitDay,
   stayAt,
+  startDayAt,
   stopsOn,
   tidy,
 } from './plan';
@@ -82,6 +83,7 @@ import {
   type Book,
   type Route,
 } from './store';
+import { TRIP_KEY, compassHeading, isNear, leftTo, parseTrip, type Place, type Trip } from './trip';
 import { encode } from 'uqr';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -98,7 +100,7 @@ const isPhone = isAndroid || isIOS;
 let { book, legs } = parse(readStorage());
 /** The open route's stops. */
 let stops: Stop[] = currentRoute().stops;
-type View = 'route' | 'compare' | 'courses' | 'share' | 'directions';
+type View = 'route' | 'compare' | 'courses' | 'share' | 'directions' | 'trip';
 let view: View = 'route';
 /** Something being looked at on the map, not saved yet. */
 interface Preview {
@@ -134,6 +136,10 @@ const HEIGHTS = ['low', 'mid', 'full'] as const;
 type Height = (typeof HEIGHTS)[number];
 /** How tall the list is, on phones. */
 let height: Height = 'mid';
+/** The day being travelled. It outlives the page, as phones drop pages in the background. */
+let trip: Trip | null = null;
+/** Where the user is, while the map is tracking it. */
+let here: Place | null = null;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -174,12 +180,135 @@ const attribution = map.getContainer().querySelector('.maplibregl-ctrl-attrib')!
 // On phones the credits open over the map. They stay a tap away after everyone had time to see them.
 setTimeout(() => attribution.classList.remove('maplibregl-compact-show'), 5000);
 
-const geolocate = new GeolocateControl({ positionOptions: { enableHighAccuracy: true } });
+const geolocate = new GeolocateControl({
+  positionOptions: { enableHighAccuracy: true },
+  trackUserLocation: true,
+  // Otherwise every step would undo the zoom the user chose.
+  zoomToUserAccuracy: false,
+  fitBoundsOptions: { linear: true, duration: 800 },
+});
 map.addControl(geolocate, 'bottom-right');
 const LOCATION_DENIED = '위치 권한이 꺼져 있습니다. 브라우저의 사이트 설정에서 위치를 허용해 주세요.';
-geolocate.on('error', (e) =>
-  toast(e.code === 1 ? LOCATION_DENIED : '현재 위치를 찾지 못했습니다. 잠시 후 다시 시도해 주세요.'),
-);
+const LOCATION_FAILED = '현재 위치를 찾지 못했습니다. 잠시 후 다시 시도해 주세요.';
+/** `loose` shows the position but leaves the map where the user dragged it. */
+let tracking: 'off' | 'following' | 'loose' = 'off';
+/** The map moves in close once, and then keeps the zoom. */
+let closeIn = false;
+let locationWarned = false;
+/** Runs while the position is lost. */
+let losing = 0;
+
+geolocate.on('trackuserlocationstart', () => {
+  closeIn = tracking === 'off';
+  tracking = 'following';
+  locationWarned = false;
+  // Here because iPhones only ask for the compass during a tap.
+  startCompass();
+  showProgress();
+});
+// The library sends this for a dragged map too, and then says that the focus was lost.
+let ending = 0;
+geolocate.on('trackuserlocationend', () => (ending = window.setTimeout(stopTracking)));
+geolocate.on('userlocationlostfocus', () => {
+  clearTimeout(ending);
+  tracking = 'loose';
+});
+geolocate.on('geolocate', ({ coords }) => {
+  here = { lat: coords.latitude, lng: coords.longitude, accuracy: coords.accuracy };
+  clearTimeout(losing);
+  losing = 0;
+  if (closeIn) {
+    closeIn = false;
+    map.easeTo({ center: [here.lng, here.lat], zoom: Math.max(map.getZoom(), 16) }, { geolocateSource: true });
+  }
+  // Without a compass, the way someone walks is the best guess.
+  if (!compassWorks) turnArrow(coords.heading !== null && (coords.speed ?? 0) > 0.5 ? coords.heading : null);
+  else turnArrow(facing);
+  leaveFirstStop();
+  showProgress();
+});
+geolocate.on('error', (e) => {
+  if (e.code === 1) {
+    stopTracking();
+    return toast(LOCATION_DENIED);
+  }
+  // Phones lose the position for a moment now and then, so the last one holds for a while.
+  if (here) {
+    losing ||= window.setTimeout(() => {
+      here = null;
+      turnArrow(null);
+      showProgress();
+    }, 30_000);
+    return;
+  }
+  // Tunnels bring one error after another.
+  if (!locationWarned) toast(LOCATION_FAILED);
+  locationWarned = true;
+});
+
+function stopTracking() {
+  tracking = 'off';
+  here = null;
+  clearTimeout(losing);
+  losing = 0;
+  compassWorks = false;
+  facing = null;
+  for (const name of COMPASS_EVENTS) removeEventListener(name, readCompass as EventListener);
+  turnArrow(null);
+  showProgress();
+}
+
+/** Turns tracking off as the button on the map would. A loose map has to follow again first. */
+function endTracking() {
+  if (tracking === 'loose') geolocate.trigger();
+  if (tracking === 'following') geolocate.trigger();
+}
+
+// ---- Which way the phone points ----
+
+/** Android tells north only in the first. iPhones put it into the second. */
+const COMPASS_EVENTS = ['deviceorientationabsolute', 'deviceorientation'];
+let compassWorks = false;
+let facing: number | null = null;
+const arrowShape = el('div', 'facing');
+const arrow = new Marker({ element: arrowShape, rotationAlignment: 'map', pitchAlignment: 'map' });
+let arrowShown = false;
+
+async function startCompass() {
+  if (typeof DeviceOrientationEvent === 'undefined') return;
+  const { requestPermission } = DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
+  try {
+    if (requestPermission && (await requestPermission.call(DeviceOrientationEvent)) !== 'granted') return;
+  } catch {
+    return; // Not asked during a tap. The position works without it.
+  }
+  if (tracking === 'off') return;
+  for (const name of COMPASS_EVENTS) addEventListener(name, readCompass as EventListener);
+}
+
+function readCompass(e: DeviceOrientationEvent & { webkitCompassHeading?: number }) {
+  let heading = e.webkitCompassHeading;
+  if (heading === undefined) {
+    // Other readings count from wherever the phone was at first.
+    if (!e.absolute || e.alpha === null || e.beta === null || e.gamma === null) return;
+    heading = compassHeading(e.alpha, e.beta, e.gamma);
+  }
+  if (heading < 0) return; // An iPhone that needs to be calibrated.
+  compassWorks = true;
+  facing = (heading + (screen.orientation?.angle ?? 0)) % 360;
+  turnArrow(facing);
+}
+
+function turnArrow(heading: number | null) {
+  const show = heading !== null && here !== null;
+  if (show) arrow.setRotation(heading).setLngLat([here!.lng, here!.lat]);
+  if (show !== arrowShown) {
+    if (show) arrow.addTo(map);
+    else arrow.remove();
+  }
+  arrowShown = show;
+}
+
 // The library disables the button once permission is denied. Style.css lets those clicks through to its box.
 map.getContainer().querySelector('.maplibregl-ctrl-geolocate')!.parentElement!.addEventListener('click', (e) => {
   if ((e.currentTarget as HTMLElement).querySelector(':disabled')) toast(LOCATION_DENIED);
@@ -318,7 +447,8 @@ function lineData(): FeatureCollection {
       const parts = route
         ? route.parts ?? [{ path: route.path!, rough: false }]
         : [{ path: [[from.lng, from.lat], [to.lng, to.lat]], rough: true }];
-      const faded = !preview && !!openLeg && openLeg !== from.id;
+      const going = tripStop();
+      const faded = !preview && (view === 'trip' && going ? to !== going : !!openLeg && openLeg !== from.id);
       return parts.map(({ path, rough }) => ({
         type: 'Feature' as const,
         properties: { color: lineColor(from.mode), dashed: rough, faded },
@@ -330,7 +460,7 @@ function lineData(): FeatureCollection {
 
 let unfitted = false;
 
-function fitStops(shown = shownStops()) {
+function fitStops(shown: LatLng[] = shownStops()) {
   if (shown.length === 1) map.easeTo({ center: [shown[0].lng, shown[0].lat], zoom: 14 });
   if (shown.length < 2) return;
   map.resize(); // The sheet may have just grown and shrunk the map.
@@ -349,9 +479,9 @@ function fitStops(shown = shownStops()) {
 
 // ---- State ----
 
-function readStorage(): string | null {
+function readStorage(key = STORAGE_KEY): string | null {
   try {
-    return localStorage.getItem(STORAGE_KEY);
+    return localStorage.getItem(key);
   } catch {
     return null; // Storage is blocked. save() tells the user.
   }
@@ -552,7 +682,7 @@ function loadLeg(from: Stop, to: Stop, shape: boolean) {
 // ---- Rendering ----
 
 const TABS = ['route', 'courses', 'compare'] as const;
-const VIEW_TITLE: Record<View, string> = { route: '', compare: '내 노선', courses: '추천 코스', share: '다른 기기로 보내기', directions: '지도 앱으로 길안내' };
+const VIEW_TITLE: Record<View, string> = { trip: '여행 중', route: '', compare: '내 노선', courses: '추천 코스', share: '다른 기기로 보내기', directions: '지도 앱으로 길안내' };
 
 function render() {
   const name = $<HTMLInputElement>('route-name');
@@ -567,7 +697,9 @@ function render() {
   const isPage = !preview && !inAi && (view === 'courses' || view === 'compare');
   document.body.classList.toggle('page', isPage || inAi);
   $('toggle').hidden = view === 'route' || isPage;
-  $('toggle').textContent = inList ? '목록' : '닫기';
+  $('toggle').textContent = inList ? '목록' : view === 'trip' ? '여행 종료' : '닫기';
+  $('search').hidden = view === 'trip';
+  document.body.classList.toggle('travelling', view === 'trip');
   if (inList) $('toggle').setAttribute('aria-label', '추천 목록으로');
   else $('toggle').removeAttribute('aria-label');
   const tab = view === 'courses' && !preview?.received ? 'courses' : view === 'compare' ? 'compare' : 'route';
@@ -581,6 +713,7 @@ function render() {
   $('start').hidden = view !== 'route' || !!stops.length;
   $('ai-places').hidden = !stops.length;
   $('stops').hidden = view !== 'route';
+  $('from-here').hidden = view !== 'route' || (dayStops().length > 1 && !editing);
   renderInstall();
   $('send').hidden = view !== 'route' || !stops.length;
   $('edit').hidden = view !== 'route' || !dayStops().length;
@@ -600,6 +733,8 @@ function render() {
     renderShare();
   } else if (view === 'directions') {
     renderDirections();
+  } else if (view === 'trip') {
+    renderTrip();
   } else {
     renderSummary(dayStops(), currentRoute().starts?.[day]);
     renderStops();
@@ -659,7 +794,7 @@ function renderSummary(stops: Stop[], start?: number) {
     label.prepend(icon(mode, 15));
     legend.append(label);
   }
-  rebuild(box, [head, ...(first === total ? [] : [total]), ...(used.length ? [splitBar(t), legend] : []), ...(notes.length ? [el('p', 'note', notes.join(' · '))] : [])]);
+  rebuild(box, [head, ...(first === total ? [] : [total]), ...(used.length ? [splitBar(t), legend] : []), ...(notes.length ? [el('p', 'note', notes.join(' · '))] : []), ...(preview || editing ? [] : [tripButton()])]);
 }
 
 /** What the numbers rest on. It sits under the list, as it matters less than the route. */
@@ -1541,6 +1676,281 @@ function mapLink({ provider, mode, stops }: Omit<MapPart, 'start'>, label: strin
   return link;
 }
 
+// ---- Travelling ----
+
+/** The stop people are on the way to, if the open route is being travelled. */
+function tripStop(): Stop | undefined {
+  return trip?.routeId === currentRoute().id ? stops.find((s) => s.id === trip!.stopId) : undefined;
+}
+
+function setTrip(next: Trip | null) {
+  trip = next;
+  try {
+    if (trip) localStorage.setItem(TRIP_KEY, JSON.stringify(trip));
+    else localStorage.removeItem(TRIP_KEY);
+  } catch {
+    // The trip then lasts as long as the page.
+  }
+}
+
+/** Only the first position after the start may move the trip on by itself. */
+let justStarted = false;
+/** Whether the trip turned tracking on, and so turns it off. */
+let tripTracks = false;
+
+function tripButton(): HTMLButtonElement {
+  const going = tripStop();
+  const goesOn = !!going && dayOf(going) === day;
+  const button = actionButton(goesOn ? '여행 계속하기' : day || dayCount(stops) > 1 ? `${day + 1}일차 여행 시작` : '여행 시작', 'trip', () => {
+    if (!goesOn) {
+      setTrip({ routeId: currentRoute().id, stopId: dayStops()[0].id, at: Date.now() });
+      justStarted = true;
+    }
+    openTrip();
+    if (tracking === 'off') {
+      tripTracks = true;
+      geolocate.trigger();
+    } else if (here) leaveFirstStop();
+  });
+  button.classList.add('wide', 'start-trip');
+  button.prepend(icon('locate', 17));
+  return button;
+}
+
+function openTrip() {
+  day = dayOf(tripStop()!);
+  showView('trip');
+  expand(false);
+  fitLeg();
+}
+
+/** Shows the way to the next stop: from the user once they are known, or else from the stop before. */
+function fitLeg() {
+  const going = tripStop();
+  if (!going) return;
+  const before = dayStops()[dayStops().indexOf(going) - 1];
+  const from = here ?? before;
+  fitStops(from ? [from, going] : [going]);
+}
+
+function goTo(stop: Stop) {
+  setTrip({ routeId: currentRoute().id, stopId: stop.id, at: Date.now() });
+  justStarted = false;
+  update();
+  $('sheet').scrollTop = 0;
+}
+
+/** Someone who starts at the first place is already on the way to the second. */
+function leaveFirstStop() {
+  if (!justStarted || !here) return;
+  justStarted = false;
+  const [first, second] = dayStops();
+  if (tripStop() !== first || !second || metresBetween(first, here) > 200 + Math.min(here.accuracy, 100)) return;
+  goTo(second);
+  toast(`${first.name}에서 출발합니다.`, { label: '되돌리기', run: () => goTo(first) });
+}
+
+function endTrip(message: string) {
+  const before = trip;
+  setTrip(null);
+  if (tripTracks) endTracking();
+  tripTracks = false;
+  showView('route');
+  fitStops();
+  toast(message, {
+    label: '되돌리기',
+    run: () => {
+      if (!before || !book.routes.some((r) => r.id === before.routeId && r.stops.some((s) => s.id === before.stopId))) return;
+      if (book.currentId !== before.routeId) {
+        book.currentId = before.routeId;
+        readRoute();
+      }
+      setTrip(before);
+      openTrip();
+      if (tracking === 'off') {
+        tripTracks = true;
+        geolocate.trigger();
+      }
+    },
+  });
+}
+
+/** Writes what changes with every step. The buttons stay, as one rebuilt under a finger misses the tap. */
+let showProgress = () => {};
+setInterval(() => showProgress(), 30_000); // The arrival time moves while people stand still.
+
+function renderTrip() {
+  const going = tripStop();
+  if (!going) {
+    // The stop was removed.
+    showProgress = () => {};
+    $('list-title').textContent = '여행 중';
+    return rebuild($('routes'), [el('p', 'note', '가던 장소가 노선에서 빠졌습니다. 여행을 종료하고 다시 시작해 주세요.')]);
+  }
+  const shown = dayStops();
+  const i = shown.indexOf(going);
+  const before = shown[i - 1];
+  const next = shown[i + 1];
+  const mode = before?.mode ?? going.mode;
+  const start = currentRoute().starts?.[day];
+  const planned = start === undefined ? null : arrivals(shown, start, legs)[i];
+  $('list-title').textContent = `${shown.length}곳 중 ${i + 1}번째로 가는 중`;
+
+  const name = el('button', 'trip-name', going.name);
+  name.type = 'button';
+  name.dataset.key = 'trip-name';
+  name.setAttribute('aria-label', `${going.name}, 지도에서 보기`);
+  name.addEventListener('click', fitLeg);
+  const left = el('p', 'trip-left');
+  const arrival = el('p', 'trip-arrival');
+  const hint = el('p', 'note');
+  const locateMe = actionButton('내 위치 켜기', 'trip-locate', () => {
+    tripTracks = true;
+    geolocate.trigger();
+  });
+  locateMe.classList.add('wide');
+  const linkBox = el('div');
+  const linkText = el('span');
+  const link = mapLink({ provider: mapProvider(before ?? going, going), mode, stops: [before ?? going, going] }, '', 'action');
+  link.dataset.key = 'trip-map';
+  link.append(icon('navigation', 17), linkText);
+  linkBox.append(link);
+  const arrived = actionButton('도착했어요', 'trip-arrived', () => {
+    if (!next) return endTrip(`${day + 1}일차 일정을 마쳤습니다.`);
+    goTo(next);
+    if (tracking !== 'following') fitLeg();
+    toast(`${going.name}에 도착했습니다. 다음은 ${next.name}입니다.`, { label: '되돌리기', run: () => goTo(going) });
+  });
+  const buttons = el('div', 'trip-buttons');
+  buttons.append(linkBox, arrived);
+
+  const list = el('ol', 'trip-stops');
+  shown.forEach((stop, at) => {
+    const item = el('li', at < i ? 'past' : '');
+    const button = el('button', 'trip-stop');
+    button.type = 'button';
+    button.dataset.key = `trip-${stop.id}`;
+    if (stop === going) button.setAttribute('aria-current', 'step');
+    const mark = el('span', isEnd(shown, at) ? 'number last' : 'number', at < i ? '' : String(at + 1));
+    if (at < i) mark.append(icon('check', 16));
+    button.append(mark, el('span', 'stop-text', stop.name));
+    button.append(el('small', '', at < i ? '지남' : stop === going ? '가는 중' : ''));
+    button.addEventListener('click', () => {
+      if (stop === going) return fitLeg();
+      goTo(stop);
+      if (tracking !== 'following') fitLeg();
+      toast(`다음 목적지: ${stop.name}`, { label: '되돌리기', run: () => goTo(going) });
+    });
+    item.append(button);
+    list.append(item);
+  });
+
+  showProgress = () => {
+    if (view !== 'trip' || tripStop() !== going) return;
+    const state = before && legs.get(legKey(before.mode, before, going));
+    const leg = state?.status === 'done' ? state.route : null;
+    const now = here && leftTo(going, here, mode, leg);
+    const near = !!here && isNear(going, here);
+    left.className = `trip-left ${before ? mode : ''}`;
+    let duration: number | null = null;
+    hint.textContent = '';
+    if (now) {
+      duration = now.duration;
+      left.replaceChildren(el('small', '', now.straight ? '직선거리' : '남은 거리'), el('b', '', formatDistance(now.distance)));
+      if (near) left.append(el('span', '', '거의 다 왔습니다'));
+      else if (duration !== null) left.append(el('span', '', `${MODE_LABEL[mode]} ${formatDuration(duration)}`));
+      else if (!now.straight && leg) left.append(el('span', '', `대중교통 전체 ${formatDuration(leg.duration)}`));
+      if (now.straight && leg?.path && !near) hint.textContent = '정한 경로에서 벗어나 있어 직선거리로 보여 줍니다.';
+      if (here!.accuracy > 200) hint.textContent = `위치가 약 ${formatDistance(here!.accuracy)}까지 틀릴 수 있습니다.`;
+    } else {
+      duration = leg?.duration ?? null;
+      left.replaceChildren(...(leg ? [el('b', '', formatDistance(leg.distance)), el('span', '', `${MODE_LABEL[mode]} ${formatDuration(leg.duration)}`)] : []));
+      if (tracking !== 'off') hint.textContent = '내 위치를 찾는 중입니다.';
+      else hint.textContent = '내 위치를 켜면 남은 거리가 나옵니다. 위치는 이 기기 안에서만 계산합니다.';
+    }
+    locateMe.hidden = tracking !== 'off';
+    const clock = new Date();
+    const times = [
+      ...(duration === null || near ? [] : [`지금 가면 ${formatClock(clock.getHours() * 60 + clock.getMinutes() + Math.max(1, Math.round(duration / 60)))} 도착`]),
+      ...(planned === null ? [] : [`일정은 ${formatClock(planned)}`]),
+    ];
+    arrival.textContent = times.join(' · ');
+    arrival.hidden = !times.length;
+    hint.hidden = !hint.textContent;
+    const from = here ? { ...going, ...here, name: '내 위치' } : before;
+    linkBox.hidden = !from;
+    if (from) {
+      const provider = mapProvider(from, going);
+      const fresh = mapLink({ provider, mode, stops: [from, going] }, '', '');
+      link.href = fresh.href;
+      link.target = fresh.target;
+      link.rel = fresh.rel;
+      linkText.textContent = `${MAP_NAME[provider]}로 길안내`;
+    }
+    // Close by, arriving is the next thing to do.
+    link.classList.toggle('primary', !near);
+    arrived.classList.toggle('primary', near || !from);
+  };
+  showProgress();
+  rebuild($('routes'), [
+    el('p', 'trip-label', '다음 목적지'),
+    name,
+    left,
+    arrival,
+    hint,
+    ...(going.memo ? [el('p', 'trip-memo', going.memo)] : []),
+    buttons,
+    locateMe,
+    el('h2', 'section', dayCount(stops) > 1 ? `${day + 1}일차 일정` : '일정'),
+    el('p', 'note', '장소를 누르면 그곳을 다음 목적지로 바꿉니다.'),
+    list,
+  ]);
+}
+
+// ---- Starting from where the user is ----
+
+function findMe(): Promise<Place> {
+  if (here) return Promise.resolve(here);
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('No geolocation'));
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => resolve({ lat: coords.latitude, lng: coords.longitude, accuracy: coords.accuracy }),
+      reject,
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 10_000 },
+    );
+  });
+}
+
+$('from-here').prepend(icon('locate', 18));
+$('from-here').addEventListener('click', async () => {
+  const button = $<HTMLButtonElement>('from-here');
+  const label = button.querySelector('span')!;
+  const route = currentRoute();
+  const onDay = day;
+  button.disabled = true;
+  label.textContent = '내 위치를 찾는 중';
+  try {
+    const at = await findMe();
+    if (!book.routes.includes(route)) return;
+    const stop: Stop = { id: newId(), name: '내 위치', lat: at.lat, lng: at.lng, mode: stopsOn(route.stops, onDay)[0]?.mode ?? 'walk' };
+    startDayAt(route, stop, onDay);
+    update();
+    if (route === currentRoute() && view === 'route') fitStops();
+    const rough = at.accuracy > 200 ? ` 위치가 약 ${formatDistance(at.accuracy)}까지 틀릴 수 있습니다.` : '';
+    toast(`내 위치를 첫 출발지로 넣었습니다.${rough}`, { label: '되돌리기', run: () => dropStop(route, stop) });
+    const name = await reverseName(at).catch(() => null);
+    if (!name) return;
+    stop.name = name;
+    save();
+    render();
+  } catch (e) {
+    toast((e as Partial<GeolocationPositionError>)?.code === 1 ? LOCATION_DENIED : LOCATION_FAILED);
+  } finally {
+    button.disabled = false;
+    label.textContent = '내 위치에서 출발';
+  }
+});
+
 /** Whether the route, or a day of it, ends here. */
 const isEnd = (stops: readonly Stop[], i: number) => i > 0 && isLeg(stops, i - 1) && !isLeg(stops, i);
 
@@ -1549,6 +1959,7 @@ function renderMarkers() {
   shownStops().forEach((stop, i) => {
     const isLast = (!preview || preview.joined) && isEnd(shownStops(), i);
     const pin = el('button', isLast ? 'pin last' : 'pin', String(i + 1));
+    if (view === 'trip' && stop.id === trip?.stopId) pin.classList.add('going');
     pin.type = 'button';
     pin.addEventListener('click', (e) => {
       e.stopPropagation(); // Otherwise the map takes it as a tap on the ground.
@@ -2088,6 +2499,7 @@ nameInput.addEventListener('keydown', (e) => {
 });
 
 $('toggle').addEventListener('click', () => {
+  if (view === 'trip') return endTrip('여행을 종료했습니다.');
   const wasPreview = !!preview;
   if (preview && !preview.received) return leavePreview();
   if (view === 'courses' && !preview) suggestTab = 'courses';
@@ -2121,9 +2533,26 @@ $('start-all').addEventListener('click', () => {
   showView('courses');
 });
 
+/** Goes on with a trip the phone had dropped. Asking for the position unprompted would be rude, so it must be allowed already. */
+async function resumeTrip() {
+  const left = parseTrip(readStorage(TRIP_KEY), Date.now());
+  const route = book.routes.find((r) => r.id === left?.routeId);
+  if (!left || !route?.stops.some((s) => s.id === left.stopId)) return;
+  trip = left;
+  if (hasLink(location.hash)) return; // The link is what was asked for.
+  book.currentId = route.id;
+  readRoute();
+  openTrip();
+  const allowed = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null);
+  if (allowed?.state !== 'granted' || tracking !== 'off' || view !== 'trip') return;
+  tripTracks = true;
+  geolocate.trigger();
+}
+
 renderAsk('');
 update();
 fitStops();
+resumeTrip();
 const openHash = () => {
   if (hasLink(location.hash)) openLink(location.hash);
 };
