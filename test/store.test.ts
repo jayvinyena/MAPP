@@ -33,6 +33,14 @@ describe('saving and loading', () => {
     ]);
   });
 
+  it('restores days, times and memos', () => {
+    const b = book();
+    Object.assign(b.routes[0], { date: '2027-03-14', starts: [540, 600] });
+    Object.assign(b.routes[0].stops[0], { stay: 30, memo: '10시 예약' });
+    b.routes[0].stops[1].day = 1;
+    expect(parse(serialize(b, new Map())).book).toEqual(b);
+  });
+
   it.each([null, '', '{bad', '[]', '{"routes":[]}', '{"routes":[{"id":1}],"legs":5}'])(
     'starts with one empty route for %j',
     (text) => {
@@ -66,10 +74,12 @@ it('names a new route after the highest number', () => {
 });
 
 it('copies a route without sharing its stops', () => {
-  const original = book().routes[0];
+  const original = { ...book().routes[0], starts: [540] };
   const copy = copyRoute(original);
   copy.stops[0].mode = 'car';
+  copy.starts![0] = 0;
   expect(original.stops[0].mode).toBe('walk');
+  expect(original.starts).toEqual([540]);
   expect(copy.stops[0].id).not.toBe(original.stops[0].id);
 });
 

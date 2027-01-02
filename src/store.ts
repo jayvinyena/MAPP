@@ -1,9 +1,14 @@
-import { legKey, type LegState, type Mode, type RouteResult, type Stop } from './route';
+import { MEMO_MAX, isDate, isStart, isStay, tidy } from './plan';
+import { isLeg, legKey, type LegState, type Mode, type RouteResult, type Stop } from './route';
 
 export interface Route {
   id: string;
   name: string;
   stops: Stop[];
+  /** The first day, as 2027-03-14. */
+  date?: string;
+  /** When each day starts, in minutes after midnight. Left out until the user asks for times. */
+  starts?: number[];
 }
 
 /** Every saved route. There is always at least one, and `currentId` names one of them. */
@@ -27,7 +32,13 @@ export function emptyRoute(routes: readonly Route[]): Route {
 }
 
 export function copyRoute(route: Route): Route {
-  return { id: newId(), name: `${route.name} 복사`, stops: route.stops.map((s) => ({ ...s, id: newId() })) };
+  return {
+    ...route,
+    id: newId(),
+    name: `${route.name} 복사`,
+    stops: route.stops.map((s) => ({ ...s, id: newId() })),
+    ...(route.starts && { starts: [...route.starts] }),
+  };
 }
 
 /** Removes a route and keeps the book valid. */
@@ -49,7 +60,7 @@ export function usedLegKeys(routes: readonly Route[]): Set<string> {
   const keys = new Set<string>();
   for (const { stops } of routes) {
     for (let i = 0; i < stops.length - 1; i++) {
-      keys.add(legKey(stops[i].mode, stops[i], stops[i + 1]));
+      if (isLeg(stops, i)) keys.add(legKey(stops[i].mode, stops[i], stops[i + 1]));
     }
   }
   return keys;
@@ -80,7 +91,18 @@ function parseStop(raw: any): Stop | null {
     lat: raw.lat,
     lng: raw.lng,
     mode: MODES.includes(raw.mode) ? raw.mode : 'walk',
+    ...(Number.isInteger(raw.day) && raw.day > 0 && { day: raw.day }),
+    ...(isStay(raw.stay) && { stay: raw.stay }),
+    ...(typeof raw.memo === 'string' && raw.memo && { memo: raw.memo.slice(0, MEMO_MAX) }),
   };
+}
+
+function parseRoute(raw: any): Route {
+  const route: Route = { id: raw.id, name: raw.name, stops: raw.stops.map(parseStop).filter(Boolean) };
+  if (isDate(raw.date)) route.date = raw.date;
+  if (Array.isArray(raw.starts) && raw.starts.length && raw.starts.every(isStart)) route.starts = raw.starts;
+  tidy(route);
+  return route;
 }
 
 export function parse(text: string | null): { book: Book; legs: Map<string, LegState> } {
@@ -93,7 +115,7 @@ export function parse(text: string | null): { book: Book; legs: Map<string, LegS
   }
   const routes: Route[] = (Array.isArray(raw?.routes) ? raw.routes : [])
     .filter((r: any) => typeof r?.id === 'string' && typeof r.name === 'string' && Array.isArray(r.stops))
-    .map((r: any) => ({ id: r.id, name: r.name, stops: r.stops.map(parseStop).filter(Boolean) }));
+    .map(parseRoute);
   if (!routes.length) routes.push(emptyRoute([]));
   for (const [key, value] of Object.entries(raw?.legs ?? {})) {
     if (key.startsWith('transit:') && raw.transitVersion !== TRANSIT_VERSION) continue;
