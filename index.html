@@ -24,31 +24,28 @@
         <div id="bar">
           <input id="route-name" aria-label="노선 이름" maxlength="40" autocomplete="off" enterkeyhint="done" />
           <h1 id="list-title" hidden>노선 비교</h1>
-          <button id="open-courses" type="button" aria-label="추천 코스">추천</button>
+          <div id="bar-extra"></div>
+          <button id="edit" type="button" hidden>편집</button>
+          <button id="send" type="button" aria-label="다른 기기로 보내기" hidden></button>
           <button id="toggle" type="button"></button>
         </div>
         <div id="summary" aria-live="polite"></div>
-        <div id="tools">
-          <button id="edit" type="button" hidden>편집</button>
-          <button id="send" type="button" aria-label="다른 기기로 보내기" hidden></button>
-        </div>
       </header>
-      <button id="start-course" class="action primary wide" type="button" hidden>추천 코스로 시작하기</button>
+      <div id="start" hidden>
+        <div id="start-courses"></div>
+        <button id="start-all" type="button"></button>
+      </div>
       <ol id="stops"></ol>
       <div id="fine-print"></div>
       <aside id="install" hidden>
         <b>MAPP을 홈 화면에 추가하세요</b>
         <p id="install-how" class="note"></p>
-        <p id="install-move" class="note">홈 화면 앱은 노선을 따로 저장합니다. 지금 만든 노선은 편집 옆의 공유 버튼을 눌러 링크를 복사해 홈 화면 앱의 "비교" 화면에 붙여넣으세요.</p>
+        <p id="install-move" class="note">홈 화면 앱은 노선을 따로 저장합니다. 지금 만든 노선은 편집 옆의 공유 버튼을 눌러 링크를 복사해 홈 화면 앱의 "내 노선" 화면에 붙여넣으세요.</p>
         <div class="actions">
           <button id="install-add" class="action primary" type="button" hidden>홈 화면에 추가</button>
           <button id="install-close" class="action" type="button">다시 보지 않기</button>
         </div>
       </aside>
-      <div id="suggest-tabs" class="choices" role="group" aria-label="추천 종류" hidden>
-        <button id="tab-courses" class="action" type="button">추천 코스</button>
-        <button id="tab-ai" class="action" type="button">AI 제안</button>
-      </div>
       <div id="ai" hidden>
         <p id="ai-status" role="status"></p>
         <form id="ai-key">
@@ -76,6 +73,11 @@
       </div>
       <div id="routes" hidden></div>
     </section>
+    <nav id="tabs" aria-label="주 메뉴">
+      <button id="tab-route" type="button">노선</button>
+      <button id="tab-courses" type="button">추천</button>
+      <button id="tab-compare" type="button">내 노선</button>
+    </nav>
     <div id="toast" role="status" hidden></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

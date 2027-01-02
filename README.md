@@ -27,6 +27,8 @@ npm run build    # dist/에 배포용 파일 생성
 
 지도는 OpenFreeMap의 liberty 스타일에서 도로 색과 도로 번호를 덜어 내 씁니다(`src/mapStyle.ts`). 아이콘은 [Lucide](https://lucide.dev)(ISC)의 그림입니다(`src/icons.ts`).
 
+추천 코스의 그림은 `src/shape.ts`가 장소 좌표만으로 그립니다.
+
 구간을 누르면 도보, 대중교통, 차량을 모두 계산해 견줍니다. 누르지 않은 구간은 고른 이동 수단만 요청해 무료 서비스의 한도를 지킵니다.
 
 **길안내**의 전체 노선 열기는 링크만 씁니다. [네이버](https://guide.ncloud-docs.com/docs/application-maps-url-scheme-vpc)는 7곳, [구글](https://developers.google.com/maps/documentation/urls/get-started)은 11곳(휴대폰 브라우저는 5곳)까지 한 링크에 담고, 넘으면 나눕니다. 링크 하나에 이동 수단은 하나이고, 대중교통은 경유지 지원이 문서에 없어 구간마다 엽니다. 섞인 노선은 전체를 도보나 차량 하나로 바꿔 열 수도 있습니다. 컴퓨터에서는 네이버 지도 웹을 여는데, 이 주소는 네이버가 공개한 형식이 아니라 예고 없이 바뀔 수 있습니다(`src/route.ts`의 `naverWebUrl`). 지도 앱이 계산한 값은 가져올 수 없어 MAPP의 거리와 시간은 예상치로 보여 줍니다.
