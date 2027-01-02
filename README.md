@@ -54,6 +54,12 @@ npm run build    # dist/에 배포용 파일 생성
 
 AI가 제안한 장소는 Nominatim에서 찾은 위치만 씁니다. 찾지 못했거나 AI가 말한 위치에서 5km 넘게 떨어진 곳은 빼고 사용자에게 알립니다.
 
+## 앱 소개와 업데이트 내역
+
+`docs/app-hub/`에 앱 소개, 사용 방법, 업데이트 내역과 화면 사진을 둡니다. 앱 허브가 이 폴더를 읽어 보여 주고, 바뀌면 새 버전으로 알립니다. 사용자가 느끼는 변경은 `mapp.app.json`의 `description_md`에 있는 `## 업데이트` 맨 위에 날짜와 함께 적습니다. 업데이트 내역은 여기에만 적습니다.
+
+아이콘은 `public/icon.svg`가 원본이고, PNG는 같은 그림을 크기별로 뽑은 것입니다.
+
 ## 배포 (Cloudflare Workers)
 
 1. Cloudflare 대시보드의 Workers & Pages에서 Create application을 누르고 GitHub의 이 저장소를 연결합니다.

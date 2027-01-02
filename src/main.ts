@@ -408,6 +408,7 @@ function render() {
   $('start-course').hidden = view !== 'route' || !!stops.length;
   $('ai-places').hidden = !stops.length;
   $('stops').hidden = view !== 'route';
+  renderInstall();
   $('send').hidden = view !== 'route' || !stops.length;
   $('routes').hidden = view === 'route' || (suggesting && suggestTab === 'ai');
   if (preview) {
@@ -1186,6 +1187,61 @@ function acceptRoutes(routes: Route[], keepBoth: boolean) {
 }
 
 $('send').addEventListener('click', () => openShare([currentRoute()]));
+
+// ---- Adding the app to a phone's home screen ----
+
+const INSTALL_HIDDEN = 'mapp.install-hidden';
+/** Chrome's own install dialog, held until the button is pressed. Other browsers have none. */
+let installDialog: (Event & { prompt: () => Promise<{ outcome: string }> }) | null = null;
+let installHidden =
+  !(isAndroid || isIOS) ||
+  matchMedia('(display-mode: standalone)').matches ||
+  'standalone' in navigator && navigator.standalone === true ||
+  readInstallHidden();
+
+function readInstallHidden(): boolean {
+  try {
+    return localStorage.getItem(INSTALL_HIDDEN) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function hideInstall() {
+  installHidden = true;
+  try {
+    localStorage.setItem(INSTALL_HIDDEN, '1');
+  } catch {
+    // It comes back on the next visit, which does no harm.
+  }
+  render();
+}
+
+function renderInstall() {
+  $('install').hidden = installHidden || view !== 'route' || !!preview;
+  $('install-add').hidden = !installDialog;
+  $('install-how').textContent = installDialog
+    ? '앱처럼 아이콘을 눌러 바로 엽니다.'
+    : isIOS
+      ? 'Safari에서 공유 버튼을 누르고 "홈 화면에 추가"를 고르세요. 다른 앱 안의 화면이라면 먼저 Safari로 여세요.'
+      : '브라우저 메뉴(⋮)에서 "홈 화면에 추가"나 "앱 설치"를 고르세요.';
+  // On iOS the home screen app cannot see what Safari stored.
+  $('install-move').hidden = !isIOS || !book.routes.some((r) => r.stops.length);
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installDialog = e as typeof installDialog;
+  renderInstall();
+});
+window.addEventListener('appinstalled', hideInstall);
+$('install-add').addEventListener('click', async () => {
+  const dialog = installDialog;
+  installDialog = null; // Each dialog opens once.
+  await dialog?.prompt();
+  renderInstall();
+});
+$('install-close').addEventListener('click', hideInstall);
 
 // ---- Route name and view switch ----
 
