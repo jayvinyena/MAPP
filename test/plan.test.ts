@@ -8,6 +8,7 @@ import {
   joinDay,
   rememberPlan,
   splitDay,
+  startDayAt,
   stayAt,
   tidy,
 } from '../src/plan';
@@ -45,6 +46,14 @@ describe('days', () => {
     addToDay(r, stop('x'), 0);
     addToDay(r, stop('y'), 2);
     expect(days(r)).toEqual(['abx', 'c', 'y']);
+    expect(r.starts).toEqual([540, 600, 600]);
+  });
+
+  it('starts a day somewhere else', () => {
+    const r = route(['ab', 'c'], [540, 600]);
+    startDayAt(r, stop('x'), 1);
+    startDayAt(r, stop('y'), 2);
+    expect(days(r)).toEqual(['ab', 'xc', 'y']);
     expect(r.starts).toEqual([540, 600, 600]);
   });
 

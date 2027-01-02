@@ -42,6 +42,13 @@ export function addToDay(route: Route, stop: Stop, day: number): void {
   tidy(route);
 }
 
+/** Puts a stop before the others of a day. */
+export function startDayAt(route: Route, stop: Stop, day: number): void {
+  setDay(stop, day);
+  route.stops.unshift(stop);
+  tidy(route);
+}
+
 /** Makes this stop and the rest of its day a day of their own. */
 export function splitDay(route: Route, stop: Stop): void {
   const day = dayOf(stop);

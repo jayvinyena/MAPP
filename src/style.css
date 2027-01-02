@@ -30,6 +30,8 @@
     --car: #c3a8f5;
   }
   .maplibregl-ctrl-icon, .maplibregl-ctrl-attrib-button { filter: invert(1); }
+  /* Once it is on, the location button is coloured. */
+  [class*='ctrl-geolocate-'] .maplibregl-ctrl-icon { filter: none; }
   #toast { border: 1px solid var(--line); }
 }
 * { box-sizing: border-box; }
@@ -291,6 +293,29 @@ a.action { display: flex; align-items: center; justify-content: center; gap: 7px
 .with-icon { display: flex; align-items: center; gap: 5px; padding-left: 11px; }
 #routes > .action.wide { margin-top: 14px; }
 
+#from-here, .start-trip { display: flex; align-items: center; justify-content: center; gap: 7px; margin: 10px 0 6px; background: var(--tint); }
+.trip-label { margin: 2px 0 0; font-size: 0.9rem; color: var(--muted); }
+.trip-name { display: block; width: 100%; min-height: 44px; padding: 0; text-align: left; font-size: 1.65rem; font-weight: 750; letter-spacing: -0.03em; line-height: 1.25; }
+.trip-left { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin: 2px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.trip-left b { font-size: 1.3rem; font-weight: 750; }
+.trip-left small { font-size: 0.9rem; font-weight: 500; color: var(--muted); }
+.trip-arrival { margin: 0; font-variant-numeric: tabular-nums; }
+.trip-memo { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--soft); white-space: pre-line; }
+.trip-buttons { display: flex; gap: 8px; margin: 12px 0 4px; }
+.trip-buttons > * { flex: 2; min-width: 0; }
+.trip-buttons > :first-child { flex-grow: 3; }
+.trip-buttons .action:not(.primary) { color: var(--ink); }
+.trip-buttons .action { width: 100%; min-height: 52px; padding: 0 8px; }
+.trip-stops { margin: 4px 0 0; padding: 0; list-style: none; }
+.trip-stop { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 0; text-align: left; font-weight: 600; }
+.trip-stop small { color: var(--muted); font-weight: 500; }
+.trip-stop[aria-current] small { color: var(--accent); font-weight: 700; }
+.past .stop-text { color: var(--muted); font-weight: 500; }
+.past .number { color: var(--muted); background: var(--soft); }
+.pin.going { width: 36px; height: 36px; font-size: 1rem; z-index: 1; }
+/* A beam from the dot to where the phone points. */
+.facing { width: 96px; height: 96px; pointer-events: none; background: radial-gradient(circle, rgb(29 161 242 / 0.6) 12%, rgb(29 161 242 / 0) 70%); clip-path: polygon(50% 50%, 22% 0, 78% 0); }
+
 #tabs { display: flex; background: var(--paper); }
 #tabs button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0; font-size: 0.75rem; font-weight: 500; color: var(--muted); }
 #tabs button[aria-current] { font-weight: 700; color: var(--accent); }
@@ -328,6 +353,8 @@ a.action { display: flex; align-items: center; justify-content: center; gap: 7px
   .page #handle { display: none; }
   .page #bar h1 { font-size: 1.6rem; font-weight: 750; letter-spacing: -0.03em; }
   #toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  /* The buttons of a trip are at the bottom, and its search box is away. */
+  .travelling #toast { top: calc(12px + env(safe-area-inset-top)); bottom: auto; }
 }
 @media (max-width: 799px) and (max-height: 700px) {
   #sheet { max-height: 52dvh; }
