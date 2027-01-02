@@ -18,6 +18,8 @@ import {
   formatDistance,
   formatDuration,
   googleMapsUrl,
+  isLeg,
+  dayOf,
   legKey,
   naverMapUrl,
   naverWebUrl,
@@ -40,6 +42,23 @@ import {
   type AiPlace,
   type SuggestKind,
 } from './ai';
+import {
+  FIRST_START,
+  MEMO_MAX,
+  STAYS,
+  addToDay,
+  arrivals,
+  dayCount,
+  formatClock,
+  formatDate,
+  isDate,
+  joinDay,
+  rememberPlan,
+  splitDay,
+  stayAt,
+  stopsOn,
+  tidy,
+} from './plan';
 import { COURSES, courseRoute, type Course } from './courses';
 import { icon, type IconName } from './icons';
 import { MAP_STYLE, quietStyle } from './mapStyle';
@@ -85,6 +104,12 @@ interface Preview {
   fromAi?: boolean;
 }
 let preview: Preview | null = null;
+/** The day on screen, from 0. One past the last is a new day that gets its first stop next. */
+let day = 0;
+/** Whether the date and start time are being set. */
+let planOpen = false;
+/** The stop whose stay and memo are showing. */
+let openStop: string | null = null;
 /** The stop whose way to the next one is being chosen. */
 let openLeg: string | null = null;
 /** Whether the list shows its delete and reorder controls. */
@@ -94,7 +119,7 @@ let dragging = false;
 /** Which half of the 추천 view is open. */
 let suggestTab: 'courses' | 'ai' = 'courses';
 /** What the share view is sending. */
-let outgoing: { title: string; link: string } | null = null;
+let outgoing: { title: string; link: string; memos: boolean } | null = null;
 const markers: Marker[] = [];
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -145,6 +170,41 @@ geolocate.on('error', (e) =>
 // The library disables the button once permission is denied. Style.css lets those clicks through to its box.
 map.getContainer().querySelector('.maplibregl-ctrl-geolocate')!.parentElement!.addEventListener('click', (e) => {
   if ((e.currentTarget as HTMLElement).querySelector(':disabled')) toast(LOCATION_DENIED);
+});
+
+/** Whether the map has come through. Until then there is only a blank. */
+let mapLoaded = false;
+let mapTries = 0;
+
+/** Tries again by hand, as setStyle waits for the last style to load before it asks for a new one. */
+async function loadMap() {
+  $('map-problem').hidden = true;
+  try {
+    const response = await fetch(MAP_STYLE);
+    if (!response.ok) throw new Error(response.statusText);
+    map.setStyle(quietStyle(await response.json()), { diff: false, transformStyle: undefined });
+  } catch {
+    mapFailed();
+  }
+}
+
+function mapFailed() {
+  if (mapTries++ === 0) setTimeout(loadMap, 2000);
+  else $('map-problem').hidden = false;
+}
+
+map.on('error', (e) => {
+  // Single tiles fail now and then, and the map asks for them again by itself.
+  if (!mapLoaded && !('tile' in e)) mapFailed();
+});
+map.on('sourcedata', (e) => {
+  if (e.sourceId !== 'openmaptiles' || e.sourceDataType !== 'metadata') return;
+  mapLoaded = true;
+  $('map-problem').hidden = true;
+});
+$('map-retry').addEventListener('click', loadMap);
+window.addEventListener('online', () => {
+  if (!mapLoaded) loadMap();
 });
 
 map.on('style.load', () => {
@@ -220,7 +280,7 @@ function showStop(index: number) {
   popup?.remove();
   const rows = document.querySelectorAll<HTMLElement>(preview ? '#routes .stop' : '#stops .stop');
   const row = rows[index];
-  if (!row || (!preview && view !== 'route')) return toast(shownRoute().stops[index].name);
+  if (!row || (!preview && view !== 'route')) return toast(shownStops()[index].name);
   row.scrollIntoView({ block: 'center', behavior: 'smooth' });
   row.classList.remove('found');
   void row.offsetWidth; // Restarts the animation.
@@ -229,14 +289,15 @@ function showStop(index: number) {
 
 /** Legs without a measured route are drawn as a dashed straight line. */
 function lineData(): FeatureCollection {
-  const shown = preview && !preview.joined ? [] : shownRoute().stops;
+  const shown = preview && !preview.joined ? [] : shownStops();
   return {
     type: 'FeatureCollection',
-    features: shown.slice(0, -1).map((from, i) => {
+    features: shown.flatMap((from, i) => {
+      if (!isLeg(shown, i)) return [];
       const to = shown[i + 1];
       const leg = legs.get(legKey(from.mode, from, to));
       const path = leg?.status === 'done' ? leg.route.path : null;
-      return {
+      return [{
         type: 'Feature',
         properties: { color: LINE_COLOR[from.mode], dashed: !path },
         geometry: {
@@ -246,13 +307,15 @@ function lineData(): FeatureCollection {
             [to.lng, to.lat],
           ],
         },
-      };
+      }];
     }),
   };
 }
 
+let unfitted = false;
+
 function fitStops() {
-  const shown = shownRoute().stops;
+  const shown = shownStops();
   if (shown.length === 1) map.easeTo({ center: [shown[0].lng, shown[0].lat], zoom: 14 });
   if (shown.length < 2) return;
   map.resize(); // The sheet may have just grown and shrunk the map.
@@ -263,7 +326,10 @@ function fitStops() {
   const credits = attribution.getBoundingClientRect();
   const clear = credits.top < box.top + box.height / 2 ? credits : $('search').getBoundingClientRect();
   const top = Math.max(0, clear.bottom - box.top) + 24;
-  map.fitBounds(bounds, { padding: { top, bottom: 60, left: 40, right: 40 }, maxZoom: 15, duration: 600 });
+  // A tall list leaves too little map. It is done once the list is lowered.
+  unfitted = top + 44 >= box.height;
+  if (unfitted) return;
+  map.fitBounds(bounds, { padding: { top, bottom: 44, left: 40, right: 40 }, maxZoom: 15, duration: 600 });
 }
 
 // ---- State ----
@@ -293,6 +359,29 @@ function currentRoute(): Route {
 /** The route on the map: the course being previewed, or else the open route. */
 function shownRoute(): Route {
   return preview?.route ?? currentRoute();
+}
+
+/** The stops of the day on screen. */
+function dayStops(): Stop[] {
+  return stopsOn(stops, day);
+}
+
+/** What the map shows: all of something previewed, or else one day of the open route. */
+function shownStops(): Stop[] {
+  return preview ? preview.route.stops : dayStops();
+}
+
+/** Call after the open route became another one. */
+function readRoute() {
+  stops = currentRoute().stops;
+  day = 0;
+  planOpen = false;
+}
+
+/** The stop after this one on the same day. */
+function nextOf(stop: Stop | undefined): Stop | undefined {
+  const at = stop ? stops.indexOf(stop) : -1;
+  return at >= 0 && isLeg(stops, at) ? stops[at + 1] : undefined;
 }
 
 // ---- Back button: lists are one step into the history, what opens from them two, and an AI suggestion three ----
@@ -334,6 +423,7 @@ function showView(next: View) {
   view = next;
   preview = null;
   openLeg = null;
+  openStop = null;
   editing = false;
   menuFor = null;
   syncHistory();
@@ -355,7 +445,7 @@ function showPreview(next: Preview) {
 
 function openRoute(id: string) {
   book.currentId = id;
-  stops = currentRoute().stops;
+  readRoute();
   showView('route');
   expand(false);
   fitStops();
@@ -367,13 +457,13 @@ function addStop(place: LatLng & { name: string }): Stop {
     name: place.name,
     lat: place.lat,
     lng: place.lng,
-    mode: stops.at(-1)?.mode ?? 'walk',
+    mode: dayStops().at(-1)?.mode ?? 'walk',
   };
   const route = currentRoute();
-  stops.push(stop);
+  addToDay(route, stop, day);
   showView('route');
   $('stops').lastElementChild?.scrollIntoView({ block: 'nearest' });
-  toast('목적지를 추가했습니다.', { label: '되돌리기', run: () => dropStop(route, stop) });
+  toast(dayCount(stops) > 1 ? `${dayOf(stop) + 1}일차에 추가했습니다.` : '목적지를 추가했습니다.', { label: '되돌리기', run: () => dropStop(route, stop) });
   return stop;
 }
 
@@ -381,21 +471,24 @@ function dropStop(route: Route, stop: Stop) {
   const at = route.stops.indexOf(stop);
   if (at < 0) return;
   route.stops.splice(at, 1);
+  tidy(route);
   update();
 }
 
 /** Call after any change to the routes. */
 function update() {
+  day = Math.min(day, stops.length ? dayCount(stops) : 0);
   save();
-  const shown = preview && !preview.joined ? [] : shownRoute().stops;
-  for (let i = 0; i < shown.length - 1; i++) loadLeg(shown[i], shown[i + 1], true);
+  const shown = preview && !preview.joined ? [] : shownStops();
+  shown.forEach((from, i) => isLeg(shown, i) && loadLeg(from, shown[i + 1], true));
   if (view === 'compare') {
     for (const route of book.routes) {
-      for (let i = 0; i < route.stops.length - 1; i++) loadLeg(route.stops[i], route.stops[i + 1], false);
+      route.stops.forEach((from, i) => isLeg(route.stops, i) && loadLeg(from, route.stops[i + 1], false));
     }
   }
-  const at = stops.findIndex((s) => s.id === openLeg);
-  if (at >= 0 && stops[at + 1]) for (const mode of MODES) loadLeg({ ...stops[at], mode }, stops[at + 1], false);
+  const from = stops.find((s) => s.id === openLeg);
+  const to = nextOf(from);
+  if (from && to) for (const mode of MODES) loadLeg({ ...from, mode }, to, false);
   render();
 }
 
@@ -404,8 +497,9 @@ const MODES = ['walk', 'transit', 'car'] as const;
 /** Legs someone still wants: those of the given routes, and every way to travel the open leg. */
 function wantedKeys(routes: Route[]): Set<string> {
   const keys = usedLegKeys(routes);
-  const at = stops.findIndex((s) => s.id === openLeg);
-  if (at >= 0 && stops[at + 1]) for (const mode of MODES) keys.add(legKey(mode, stops[at], stops[at + 1]));
+  const from = stops.find((s) => s.id === openLeg);
+  const to = nextOf(from);
+  if (from && to) for (const mode of MODES) keys.add(legKey(mode, from, to));
   return keys;
 }
 
@@ -450,6 +544,7 @@ function render() {
   name.hidden = view !== 'route';
   $('list-title').hidden = view === 'route';
   $('list-title').textContent = preview ? preview.title : VIEW_TITLE[view];
+  if (view === 'directions' && dayCount(stops) > 1) $('list-title').textContent += ` · ${day + 1}일차`;
   const inAi = view === 'courses' && !preview && suggestTab === 'ai';
   if (inAi) $('list-title').textContent = 'AI에게 제안받기';
   const inList = inAi || (!!preview && !preview.received);
@@ -471,7 +566,9 @@ function render() {
   $('ai-places').hidden = !stops.length;
   $('stops').hidden = view !== 'route';
   renderInstall();
-  $('edit').hidden = $('send').hidden = view !== 'route' || !stops.length;
+  $('send').hidden = view !== 'route' || !stops.length;
+  $('edit').hidden = view !== 'route' || !dayStops().length;
+  renderDays();
   $('edit').textContent = editing ? '완료' : '편집';
   $('edit').setAttribute('aria-pressed', String(editing));
   $('fine-print').hidden = view !== 'route';
@@ -488,9 +585,9 @@ function render() {
   } else if (view === 'directions') {
     renderDirections();
   } else {
-    renderSummary(stops);
+    renderSummary(dayStops(), currentRoute().starts?.[day]);
     renderStops();
-    rebuild($('fine-print'), finePrint(stops));
+    rebuild($('fine-print'), finePrint(dayStops()));
   }
   renderMarkers();
   map.getSource<GeoJSONSource>('legs')?.setData(lineData());
@@ -504,11 +601,12 @@ function renderTotal(t: Totals): HTMLElement {
   return line;
 }
 
-function renderSummary(stops: Stop[]) {
+/** `start` is when the day begins, if times are wanted. */
+function renderSummary(stops: Stop[], start?: number) {
   const box = $('summary');
   if (stops.length < 2) {
     box.replaceChildren(
-      el('p', 'total', stops.length ? '다음 목적지를 추가하세요' : '어디로 떠나세요?'),
+      el('p', 'total', stops.length ? '다음 목적지를 추가하세요' : day && !preview ? `${day + 1}일차에 어디로 갈까요?` : '어디로 떠나세요?'),
       el('p', 'note', '장소를 검색하거나 지도에서 원하는 곳을 누르세요.'),
     );
     return;
@@ -517,7 +615,18 @@ function renderSummary(stops: Stop[]) {
   const head = el('div', 'total-row');
   const total = renderTotal(t);
   if (t.counted) total.append(` · ${stops.length}곳`);
-  head.append(total);
+  const notes = t.counted ? missingNotes(t) : [];
+  let first: HTMLElement = total;
+  if (start !== undefined && t.counted) {
+    const end = arrivals(stops, start, legs).at(-1);
+    const leave = end == null ? null : end + stayAt(stops, stops.length - 1);
+    first = el('p', 'total times');
+    first.append(el('strong', '', leave === null ? `${formatClock(start)} 시작` : `${formatClock(start)} ~ ${formatClock(leave)}`));
+    total.className = 'travel';
+    total.prepend('이동 ');
+    if (leave !== null && leave >= 24 * 60) notes.push('자정을 넘기는 일정입니다. 장소를 줄이거나 날짜를 나눠 보세요.');
+  }
+  head.append(first);
   if (!preview) {
     const go = actionButton('길안내', 'directions', () => {
       wholeMode = null;
@@ -534,8 +643,7 @@ function renderSummary(stops: Stop[]) {
     label.prepend(icon(mode, 15));
     legend.append(label);
   }
-  const notes = t.counted ? missingNotes(t) : [];
-  rebuild(box, [head, ...(used.length ? [splitBar(t), legend] : []), ...(notes.length ? [el('p', 'note', notes.join(' · '))] : [])]);
+  rebuild(box, [head, ...(first === total ? [] : [total]), ...(used.length ? [splitBar(t), legend] : []), ...(notes.length ? [el('p', 'note', notes.join(' · '))] : [])]);
 }
 
 /** What the numbers rest on. It sits under the list, as it matters less than the route. */
@@ -628,6 +736,7 @@ function routeCard(route: Route, t: Totals, longest: number, fastest: number | n
     const total = renderTotal(t);
     if (t.counted) {
       total.append(` · ${route.stops.length}곳`);
+      if (dayCount(route.stops) > 1) total.append(` · ${dayCount(route.stops)}일`);
       const bar = splitBar(t);
       bar.style.width = `${(t.duration / longest) * 100}%`;
       open.append(total, bar);
@@ -784,14 +893,26 @@ function renderCourses() {
 /** The stops of an unsaved route. `extra` adds lines under a stop's name. */
 function previewStops(route: Route, extra: (i: number) => HTMLElement[] = () => []): HTMLElement {
   const list = el('ol', 'preview-stops');
+  const days = dayCount(route.stops);
+  const times = route.starts?.flatMap((start, d) => arrivals(stopsOn(route.stops, d), start, legs));
   route.stops.forEach((stop, i) => {
+    if (days > 1 && (i === 0 || !isLeg(route.stops, i - 1))) {
+      const date = route.date ? ` · ${formatDate(route.date, dayOf(stop))}` : '';
+      list.append(el('li', 'day-title', `${dayOf(stop) + 1}일차${date}`));
+    }
     const item = el('li', 'stop');
     const label = el('div', 'stop-label');
-    label.append(el('b', '', stop.name), ...extra(i));
+    const time = times?.[i];
+    label.append(
+      el('b', '', stop.name),
+      ...(time == null ? [] : [el('small', '', formatClock(time))]),
+      ...(stop.memo ? [el('span', 'memo', stop.memo)] : []),
+      ...extra(i),
+    );
     item.append(el('span', 'number', String(i + 1)), label);
     list.append(item);
+    if (!isLeg(route.stops, i)) return;
     const next = route.stops[i + 1];
-    if (!next) return;
     const leg = el('li', `leg ${stop.mode}`);
     leg.append(...legLine(stop, next));
     const retry = retryButton(stop, next);
@@ -830,7 +951,7 @@ function describeGap({ distance, duration }: { distance: number; duration: numbe
 function deleteRoute(route: Route) {
   const before = { routes: [...book.routes], currentId: book.currentId };
   book = removeRoute(book, route.id);
-  stops = currentRoute().stops;
+  readRoute();
   update();
   toast(`${route.name} 노선을 삭제했습니다.`, {
     label: '되돌리기',
@@ -838,36 +959,263 @@ function deleteRoute(route: Route) {
       // Keep any route made since the delete.
       const added = book.routes.filter((r) => r.stops.length && !before.routes.includes(r));
       book = { routes: [...before.routes, ...added], currentId: before.currentId };
-      stops = currentRoute().stops;
+      readRoute();
       update();
     },
   });
 }
 
 function renderStops() {
-  if (dragging) return;
+  if (dragging || isTyping($('stops'))) return;
   const list = $('stops');
   list.classList.toggle('editing', editing);
-  const items = stops.map((stop, i) => {
+  const shown = dayStops();
+  const start = currentRoute().starts?.[day];
+  const times = start === undefined ? null : arrivals(shown, start, legs);
+  const items = shown.map((stop, i) => {
     const item = el('li');
     const row = el('div', 'stop');
-    const name = el('button', 'stop-name', stop.name);
+    const open = openStop === stop.id;
+    const name = el('button', 'stop-name');
+    const label = el('span', 'stop-text', stop.name);
+    if (stop.memo && !open && !editing) label.append(el('span', 'memo', stop.memo));
+    name.append(label);
     name.type = 'button';
     name.dataset.key = `go-${stop.id}`;
+    if (!editing) {
+      if (times) name.append(timeLabel(shown, i, times[i]));
+      name.append(icon('down', 17));
+      name.setAttribute('aria-expanded', String(open));
+    }
     name.addEventListener('click', () => {
-      expand(false);
       map.easeTo({ center: [stop.lng, stop.lat], zoom: Math.max(map.getZoom(), 14) });
+      if (editing) return;
+      openStop = open ? null : stop.id;
+      openLeg = null;
+      render();
+      if (!open) $('stops').querySelector('.stop-detail')?.closest('li')?.scrollIntoView({ block: 'start' });
     });
     row.append(el('span', 'number', String(i + 1)), name);
     if (editing) {
       row.append(removeButton(stop));
-      if (stops.length > 1) row.append(dragButton(stop, i, item));
+      if (shown.length > 1) row.append(dragButton(stop, i, item));
     }
     item.append(row);
-    if (!editing && stops[i + 1]) item.append(renderLeg(stop, stops[i + 1]));
+    if (open && !editing) item.append(stopDetail(shown, i));
+    if (!editing && shown[i + 1]) item.append(renderLeg(stop, shown[i + 1]));
     return item;
   });
   rebuild(list, items);
+}
+
+/** When a stop is reached and how long the stay is. */
+function timeLabel(shown: Stop[], i: number, arrival: number | null): HTMLElement {
+  const box = el('span', 'stop-time');
+  const stay = stayAt(shown, i);
+  const detail = stay ? `${formatDuration(stay * 60)} 머묾` : i === 0 ? '출발' : i === shown.length - 1 ? '도착' : '들르기만';
+  box.append(el('b', '', arrival === null ? '--:--' : formatClock(arrival)), el('small', '', detail));
+  return box;
+}
+
+/** What can be set for one stop: the stay, the day and a memo. */
+function stopDetail(shown: Stop[], i: number): HTMLElement {
+  const stop = shown[i];
+  const route = currentRoute();
+  const box = el('div', 'stop-detail');
+  const field = (title: string, control: HTMLElement) => {
+    const line = el('div', 'detail-line');
+    line.append(el('span', '', title), control);
+    box.append(line);
+  };
+
+  const stay = stayAt(shown, i);
+  const stepper = el('div', 'stepper');
+  const step = (name: 'minus' | 'plus', label: string, to: number | undefined) => {
+    const button = iconButton(name, `${stop.name} 머무는 시간 ${label}`, `${name}-${stop.id}`);
+    button.disabled = to === undefined;
+    button.addEventListener('click', () => {
+      stop.stay = to;
+      // The stay only shows in the times, so asking for one asks for the other.
+      route.starts ??= Array(dayCount(stops)).fill(FIRST_START);
+      update();
+    });
+    return button;
+  };
+  stepper.append(
+    step('minus', '줄이기', STAYS.filter((m) => m < stay).at(-1)),
+    el('b', '', stay ? formatDuration(stay * 60) : '없음'),
+    step('plus', '늘리기', STAYS.find((m) => m > stay)),
+  );
+  field('머무는 시간', stepper);
+
+  const days = dayCount(stops);
+  if (days > 1) {
+    const options = Array.from({ length: days }, (_, d): [string, string] => [String(d), `${d + 1}일차`]);
+    const picker = segmented(`${stop.name} 날짜`, options, String(day), (picked) => {
+      if (Number(picked) === day) return;
+      const undo = rememberPlan(route);
+      route.stops.splice(route.stops.indexOf(stop), 1);
+      addToDay(route, stop, Number(picked));
+      openStop = null;
+      update();
+      fitStops();
+      toast(`${stop.name}: ${Number(picked) + 1}일차로 옮겼습니다.`, { label: '되돌리기', run: () => bringBack(undo) });
+    });
+    picker.classList.add('scrolls');
+    field('날짜', picker);
+  }
+
+  const memo = el('textarea');
+  memo.dataset.key = `memo-${stop.id}`;
+  memo.rows = 2;
+  memo.maxLength = MEMO_MAX;
+  memo.value = stop.memo ?? '';
+  memo.placeholder = '메모: 예약 번호, 입장료, 쉬는 날';
+  memo.setAttribute('aria-label', `${stop.name} 메모`);
+  memo.addEventListener('input', () => {
+    if (memo.value.trim()) stop.memo = memo.value;
+    else delete stop.memo;
+    save();
+  });
+  box.append(memo);
+
+  if (i > 0) {
+    const split = actionButton('여기부터 다음 날로 나누기', `split-${stop.id}`, () => {
+      const undo = rememberPlan(route);
+      splitDay(route, stop);
+      goToDay(day + 1);
+      toast(`${stop.name}부터 ${day + 1}일차로 나눴습니다.`, { label: '되돌리기', run: () => bringBack(undo) });
+    });
+    split.classList.add('wide');
+    box.append(split);
+  }
+  return box;
+}
+
+function bringBack(undo: () => void) {
+  undo();
+  update();
+  fitStops();
+}
+
+function goToDay(next: number) {
+  day = next;
+  openLeg = null;
+  openStop = null;
+  update();
+  $('sheet').scrollTop = 0;
+  fitStops();
+}
+
+/** The day whose button was last scrolled into view. */
+let shownDay = 0;
+
+/** The days of the route, and what sets the date and the start time. */
+function renderDays() {
+  const box = $('days');
+  const route = currentRoute();
+  const days = dayCount(stops);
+  const shown = dayStops();
+  box.hidden = view !== 'route' || !!preview || (stops.length < 2 && day === 0);
+  if (box.hidden || isTyping(box)) return;
+  const row = el('div', 'day-row');
+  const chip = (text: string, key: string, onClick: () => void, name?: IconName) => {
+    const button = actionButton(text, key, onClick);
+    button.classList.add('chip');
+    if (name) button.prepend(icon(name, 16));
+    row.append(button);
+    return button;
+  };
+  for (let d = 0; d < Math.max(days, day + 1); d++) {
+    const date = route.date ? ` ${formatDate(route.date, d)}` : '';
+    chip(`${d + 1}일차${date}`, `day-${d}`, () => goToDay(d)).setAttribute('aria-pressed', String(d === day));
+  }
+  if (day < days) chip('날짜', 'day-add', () => goToDay(days), 'plus').setAttribute('aria-label', '날짜 추가');
+  if (shown.length) {
+    const start = route.starts?.[day];
+    const label = start === undefined ? '도착 시각 보기' : `${formatClock(start)} 시작`;
+    chip(label, 'plan', () => {
+      planOpen = !planOpen;
+      route.starts ??= Array(days).fill(FIRST_START);
+      update();
+    }, 'clock').setAttribute('aria-expanded', String(planOpen));
+  }
+  // Every render builds the row anew, so carry over how far it was scrolled.
+  const scrolled = box.querySelector('.day-row')?.scrollLeft ?? 0;
+  rebuild(box, planOpen && shown.length ? [row, planForm(route)] : [row]);
+  row.scrollLeft = scrolled;
+  if (shownDay !== day) {
+    shownDay = day;
+    row.querySelector<HTMLElement>('[aria-pressed="true"]')!.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
+}
+
+function planForm(route: Route): HTMLElement {
+  const form = el('div', 'plan');
+  const input = (type: 'date' | 'time', title: string, value: string, onPick: (value: string) => void) => {
+    const label = el('label', 'detail-line');
+    const control = el('input');
+    control.type = type;
+    control.value = value;
+    control.dataset.key = `plan-${type}`;
+    control.addEventListener('change', () => {
+      onPick(control.value);
+      update();
+    });
+    label.append(el('span', '', title), control);
+    form.append(label);
+  };
+  const start = route.starts?.[day];
+  if (start !== undefined) {
+    const clock = [Math.floor(start / 60), start % 60].map((n) => String(n).padStart(2, '0')).join(':');
+    input('time', dayCount(stops) > 1 ? `${day + 1}일차 시작` : '시작 시각', clock, (value) => {
+      const [hours, minutes] = value.split(':').map(Number);
+      if (value && route.starts) route.starts[day] = hours * 60 + minutes;
+    });
+  }
+  input('date', '여행 첫날', route.date ?? '', (value) => {
+    if (isDate(value)) route.date = value;
+    else delete route.date;
+  });
+  const actions = el('div', 'actions');
+  if (start !== undefined) {
+    actions.append(actionButton('시각 숨기기', 'plan-clear', () => {
+      delete route.starts;
+      planOpen = false;
+      update();
+    }));
+  }
+  if (day > 0) {
+    actions.append(actionButton(`${day}일차와 합치기`, 'plan-join', () => {
+      const undo = rememberPlan(route);
+      const joined = day;
+      joinDay(route, joined);
+      planOpen = false;
+      goToDay(joined - 1);
+      toast(`${joined + 1}일차를 ${joined}일차와 합쳤습니다.`, { label: '되돌리기', run: () => bringBack(undo) });
+    }));
+  }
+  form.append(el('p', 'note', '머무는 시간은 정하지 않으면 1시간으로 봅니다. 장소를 누르면 바꿀 수 있습니다.'), actions);
+  return form;
+}
+
+/** A box someone is typing in must not be rebuilt under them. It catches up once they leave it. */
+let behind = false;
+function isTyping(box: HTMLElement): boolean {
+  const field = document.activeElement;
+  const typing = !!field?.matches('input, textarea') && box.contains(field);
+  if (typing) behind = true;
+  return typing;
+}
+for (const id of ['days', 'stops']) {
+  $(id).addEventListener('focusout', () => {
+    // Waits for the tap that ended the typing to reach its button.
+    setTimeout(() => {
+      if (!behind) return;
+      behind = false;
+      render();
+    }, 300);
+  });
 }
 
 function iconButton(name: IconName, label: string, key: string): HTMLButtonElement {
@@ -883,12 +1231,12 @@ function removeButton(stop: Stop): HTMLButtonElement {
   const button = iconButton('trash', `${stop.name} 삭제`, `remove-${stop.id}`);
   button.addEventListener('click', () => {
     const route = currentRoute();
-    const at = route.stops.indexOf(stop);
+    const undo = rememberPlan(route);
     dropStop(route, stop);
     toast(`${stop.name} 삭제함`, {
       label: '되돌리기',
       run: () => {
-        route.stops.splice(at, 0, stop);
+        undo();
         update();
       },
     });
@@ -903,8 +1251,9 @@ function dragButton(stop: Stop, index: number, item: HTMLElement): HTMLButtonEle
     const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
     if (!step) return;
     e.preventDefault();
-    if (!stops[index + step]) return;
-    moveStop(stops, index, index + step);
+    const swapped = dayStops()[index + step];
+    if (!swapped) return;
+    moveStop(stops, stops.indexOf(stop), stops.indexOf(swapped));
     update();
   });
   button.addEventListener('pointerdown', (e) => {
@@ -920,9 +1269,9 @@ function dragButton(stop: Stop, index: number, item: HTMLElement): HTMLButtonEle
     const move = (e: PointerEvent) => {
       const box = sheet.getBoundingClientRect();
       if (e.clientY > box.bottom - 50) sheet.scrollTop += 10;
-      if (e.clientY < box.top + 190) sheet.scrollTop -= 10;
+      if (e.clientY < box.top + 84) sheet.scrollTop -= 10;
       const by = e.clientY + sheet.scrollTop - from;
-      target = Math.min(stops.length - 1, Math.max(0, index + Math.round(by / height)));
+      target = Math.min(rows.length - 1, Math.max(0, index + Math.round(by / height)));
       rows.forEach((row, i) => {
         const shift = i > index && i <= target ? -height : i < index && i >= target ? height : 0;
         row.style.transform = `translateY(${row === item ? by : shift}px)`;
@@ -936,7 +1285,8 @@ function dragButton(stop: Stop, index: number, item: HTMLElement): HTMLButtonEle
       if (e.type === 'pointerup' && target !== index) {
         // The list may have changed while the finger was down.
         const at = stops.indexOf(stop);
-        if (at >= 0) moveStop(stops, at, Math.min(target, stops.length - 1));
+        const shown = dayStops();
+        if (at >= 0) moveStop(stops, at, stops.indexOf(shown[Math.min(target, shown.length - 1)]));
       }
       update();
     };
@@ -957,8 +1307,10 @@ function renderLeg(from: Stop, to: Stop): HTMLElement {
   head.append(...legLine(from, to), icon('down', 17));
   head.addEventListener('click', () => {
     openLeg = open ? null : from.id;
+    openStop = null;
     update();
-    if (!open) document.querySelector('.leg-options')?.closest('li')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    // At once, as a smooth scroll ends when the times arrive and the list is rebuilt.
+    if (!open) document.querySelector('.leg-options')?.closest('.leg')?.scrollIntoView({ block: 'nearest' });
   });
   leg.append(head);
   const retry = retryButton(from, to);
@@ -1053,6 +1405,7 @@ function segmented<T extends string>(label: string, options: [T, string][], curr
  * whole view is drawn on foot or by car.
  */
 function renderDirections() {
+  const stops = dayStops();
   const row = (part: Omit<MapPart, 'start'>, title: string, detail: Element | string, key: string) => {
     const link = mapLink(part, '', 'part');
     link.dataset.key = key;
@@ -1153,7 +1506,7 @@ function mapLink({ provider, mode, stops }: Omit<MapPart, 'start'>, label: strin
 
 function renderMarkers() {
   while (markers.length) markers.pop()!.remove();
-  shownRoute().stops.forEach((stop, i) => {
+  shownStops().forEach((stop, i) => {
     const pin = el('button', 'pin', String(i + 1));
     pin.type = 'button';
     pin.addEventListener('click', (e) => {
@@ -1333,11 +1686,11 @@ function placeList(route: Route, extra: (i: number) => HTMLElement[]): HTMLEleme
     label.append(el('b', '', stop.name), ...extra(i));
     const added = stops.includes(stop);
     const add = actionButton(added ? '추가됨' : '추가', `add-${stop.id}`, () => {
-      stop.mode = stops.at(-1)?.mode ?? 'walk';
-      stops.push(stop);
-      update();
       const route = currentRoute();
-      toast(`${route.name} 끝에 추가했습니다.`, { label: '되돌리기', run: () => dropStop(route, stop) });
+      stop.mode = dayStops().at(-1)?.mode ?? 'walk';
+      addToDay(route, stop, day);
+      update();
+      toast(`${route.name}${dayCount(stops) > 1 ? ` ${dayOf(stop) + 1}일차` : ''} 끝에 추가했습니다.`, { label: '되돌리기', run: () => dropStop(route, stop) });
     });
     add.disabled = added;
     add.setAttribute('aria-label', `${stop.name} ${add.textContent}`);
@@ -1372,7 +1725,11 @@ $('ai-cancel').addEventListener('click', cancelAsk);
 async function openShare(routes: Route[]) {
   try {
     const link = await makeLink(location.origin + location.pathname, routes);
-    outgoing = { title: routes.length > 1 ? `노선 ${routes.length}개` : routes[0].name, link };
+    outgoing = {
+      title: routes.length > 1 ? `노선 ${routes.length}개` : routes[0].name,
+      link,
+      memos: routes.some((r) => r.stops.some((s) => s.memo)),
+    };
     showView('share');
   } catch {
     toast('이 브라우저에서는 보낼 수 없습니다. 브라우저를 업데이트해 주세요.');
@@ -1414,7 +1771,7 @@ function linkField(link: string): HTMLElement {
 }
 
 function renderShare() {
-  const { title, link } = outgoing!;
+  const { title, link, memos } = outgoing!;
   const parts: HTMLElement[] = [el('h2', 'section', title)];
   if (fitsQr(link)) {
     parts.push(el('p', 'note', '휴대폰으로 보내려면 카메라로 QR 코드를 비추세요.'), qrCode(link));
@@ -1435,6 +1792,7 @@ function renderShare() {
     el('p', 'note', '노선은 링크 안에만 담기고 서버에 올라가지 않습니다. 링크를 받은 사람은 이 노선을 볼 수 있습니다.'),
     el('p', 'note', '보낸 뒤에 고친 내용은 자동으로 전해지지 않습니다. 다시 보내면 받는 기기의 노선을 새 내용으로 바꿀 수 있습니다.'),
   );
+  if (memos) parts.splice(1, 0, el('p', 'note warning', '장소에 적은 메모도 함께 보냅니다. 예약 번호처럼 남에게 보이면 안 되는 내용은 지우고 보내세요.'));
   rebuild($('routes'), parts);
 }
 
@@ -1607,6 +1965,7 @@ function expand(on: boolean) {
   if (document.body.classList.contains('expanded') === on) return;
   document.body.classList.toggle('expanded', on);
   handle.setAttribute('aria-expanded', String(on));
+  if (!on && unfitted) fitStops();
 }
 
 {

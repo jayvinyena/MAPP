@@ -41,7 +41,7 @@ it('rejects damaged or unsafe links', async () => {
   expect(await readLink(link.slice(0, -12))).toBeNull();
   expect(await readLink(BASE)).toBeNull();
   expect(await readLink(`${BASE}#r=hello`)).toBeNull();
-  expect(await readLink(await packed([2, [['a', 'a', []]]]))).toBeNull();
+  expect(await readLink(await packed([3, [['a', 'a', []]]]))).toBeNull();
   expect(await readLink(await packed([1, []]))).toBeNull();
   expect(await readLink(await packed([1, [['a', 'a', [['x', 200, 0, 0]]]]]))).toBeNull();
   expect(await readLink(await packed([1, [['a', 'a', [['x', 1, 1, 9]]]]]))).toBeNull();
@@ -74,4 +74,27 @@ it('adds new routes in place of unused empty ones and skips ones already here', 
   const after = receive(start, [route('a'), route('z')], false);
   expect(after.routes.map((r) => r.id)).toEqual(['a', 'z']);
   expect(after.currentId).toBe('a');
+});
+
+it('carries days, times and memos, and leaves plain routes readable by older copies', async () => {
+  const planned: Route = { ...route('a', 'a', 3), date: '2027-03-14', starts: [540, 600] };
+  Object.assign(planned.stops[1], { stay: 0, memo: '예약 1234' });
+  planned.stops[2].day = 1;
+  const [got] = (await readLink(await makeLink(BASE, [planned])))!;
+  expect(got).toMatchObject({ date: '2027-03-14', starts: [540, 600] });
+  expect(got.stops[0]).not.toHaveProperty('stay');
+  expect(got.stops[1]).toMatchObject({ stay: 0, memo: '예약 1234' });
+  expect(got.stops[2].day).toBe(1);
+  expect(compareArrival({ currentId: 'a', routes: [planned] }, got)).toBe('same');
+  expect(compareArrival({ currentId: 'a', routes: [route('a', 'a', 3)] }, got)).toBe('changed');
+
+  const plain = await makeLink(BASE, [route('a')]);
+  expect(plain).toBe(await packed([1, [['a', 'a', route('a').stops.map((s, i) => [s.name, +s.lat.toFixed(6), +s.lng.toFixed(6), i])]]]));
+});
+
+it('ignores times and dates that make no sense', async () => {
+  const [got] = (await readLink(await packed([2, [['a', 'a', [['x', 1, 1, 0, -2, 9999, 5]], 'soon', [99999]]]])))!;
+  expect(got).not.toHaveProperty('date');
+  expect(got).not.toHaveProperty('starts');
+  expect(Object.keys(got.stops[0]).sort()).toEqual(['id', 'lat', 'lng', 'mode', 'name']);
 });
