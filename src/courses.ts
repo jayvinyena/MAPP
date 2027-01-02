@@ -12,21 +12,21 @@ export interface CourseStop {
 /** A course published by a tourism authority, with every stop checked by hand. */
 export interface Course {
   id: string;
+  country: '한국' | '일본';
   region: string;
   name: string;
   publisher: string;
   url: string;
   /** Date shown on the source page, or null when it shows none. */
   published: string | null;
+  /** The day the source, positions and walking routes were checked. */
+  checked: string;
   stops: CourseStop[];
-  /** Stops of the original course left out here, and why. */
+  /** What differs from the original course, such as stops left out, and why. */
   skipped?: string;
-  /** True when the source itself says the course is walked. */
+  /** True when the source itself says how to travel, on foot or by transit. */
   walkStated: boolean;
 }
-
-/** The day the sources, positions and walking routes below were checked. */
-export const CHECKED_ON = '2027-01-01';
 
 const walk = (name: string, lat: number, lng: number): CourseStop => ({ name, lat, lng, mode: 'walk' });
 const transit = (name: string, lat: number, lng: number): CourseStop => ({ name, lat, lng, mode: 'transit' });
@@ -35,11 +35,13 @@ const transit = (name: string, lat: number, lng: number): CourseStop => ({ name,
 export const COURSES: readonly Course[] = [
   {
     id: 'seoul-first',
+    country: '한국',
     region: '서울',
     name: '왕초보 서울 코스 2일차',
     publisher: '비짓서울',
     url: 'https://korean.visitseoul.net/mvp/%EC%99%95%EC%B4%88%EB%B3%B4%EB%A5%BC%EC%9C%84%ED%95%9C%EC%84%9C%EC%9A%B82%EB%B0%953%EC%9D%BC%EC%BD%94%EC%8A%A4/KON034735',
     published: '2026-08-21',
+    checked: '2027-01-01',
     walkStated: false,
     stops: [
       walk('광화문광장', 37.5727839, 126.9768558),
@@ -55,11 +57,13 @@ export const COURSES: readonly Course[] = [
   },
   {
     id: 'gyeongju-core',
+    country: '한국',
     region: '경주',
     name: '경주 시내권 핵심 1일차',
     publisher: '경주문화관광',
     url: 'https://gyeongju.go.kr/tour/page.do?mnu_uid=4722&',
     published: '2023-02',
+    checked: '2027-01-01',
     walkStated: true,
     stops: [
       walk('국립경주박물관', 35.8289946, 129.2279662),
@@ -71,11 +75,13 @@ export const COURSES: readonly Course[] = [
   },
   {
     id: 'jeonju-heritage',
+    country: '한국',
     region: '전주',
     name: '전주 문화유산 코스',
     publisher: '전주한옥마을',
     url: 'https://hanok.jeonju.go.kr/contents/heritage',
     published: null,
+    checked: '2027-01-01',
     walkStated: false,
     stops: [
       walk('풍패지관', 35.8185194, 127.1453005),
@@ -87,12 +93,176 @@ export const COURSES: readonly Course[] = [
     ],
   },
   {
+    id: 'busan-nampo',
+    country: '한국',
+    region: '부산',
+    name: '남포동 원도심 산책',
+    publisher: '한국관광공사',
+    url: 'https://english.visitkorea.or.kr/svc/whereToGo/hdrdslt/hdrdsltView.do?crsSn=565468',
+    published: null,
+    checked: '2027-01-02',
+    walkStated: true,
+    stops: [
+      walk('부산근현대역사관', 35.1027497, 129.0314784),
+      walk('부산타워·용두산공원', 35.1013015, 129.0322296),
+      walk('부평깡통시장', 35.1013092, 129.0258165),
+    ],
+    skipped: '부산근현대역사관은 별관 위치입니다. 부산타워와 용두산공원은 같은 곳이라 하나로 묶었습니다. 깡통시장은 시장이 있는 부평1길 위치입니다.',
+  },
+  {
+    id: 'daegu-modern',
+    country: '한국',
+    region: '대구',
+    name: '대구 근대골목',
+    publisher: '한국관광공사',
+    url: 'https://korean.visitkorea.or.kr/detail/rem_detail.do?cotid=7b4c3051-4487-4df2-a0f7-7f3981bd8b84',
+    published: '2025-01',
+    checked: '2027-01-02',
+    walkStated: false,
+    stops: [
+      walk('반월당역', 35.8653962, 128.5937558),
+      walk('계산성당', 35.8679407, 128.5878448),
+      walk('이상화·서상돈 고택', 35.8672624, 128.5877415),
+      walk('대구근대역사관', 35.8717633, 128.5911236),
+      walk('경상감영공원', 35.872268, 128.5920499),
+      walk('향촌문화관', 35.8733574, 128.5941317),
+    ],
+    skipped: '대구약령시 한의약박물관은 위치를 확인하지 못해 뺐습니다.',
+  },
+  {
+    id: 'incheon-openport',
+    country: '한국',
+    region: '인천',
+    name: '차이나타운과 개항장',
+    publisher: '한국관광공사',
+    url: 'https://english.visitkorea.or.kr/svc/whereToGo/hdrdslt/hdrdsltView.do?crsSn=600841',
+    published: null,
+    checked: '2027-01-02',
+    walkStated: true,
+    stops: [
+      walk('송월동 동화마을', 37.4778834, 126.6207354),
+      walk('인천 차이나타운', 37.4750037, 126.6188367),
+      walk('개항장 거리', 37.47247, 126.6223202),
+      walk('신포국제시장', 37.4712538, 126.6271103),
+    ],
+    skipped: '개항장 거리는 신포로23번길 위치입니다.',
+  },
+  {
+    id: 'gwangju-yangnim',
+    country: '한국',
+    region: '광주',
+    name: '양림동에서 충장로까지',
+    publisher: '한국관광공사',
+    url: 'https://english.visitkorea.or.kr/svc/whereToGo/hdrdslt/hdrdsltView.do?crsSn=238',
+    published: null,
+    checked: '2027-01-02',
+    walkStated: false,
+    stops: [
+      walk('양림동 펭귄마을', 35.140236, 126.9168664),
+      walk('충장로', 35.1481253, 126.9164832),
+      walk('국립아시아문화전당', 35.1480788, 126.9185188),
+    ],
+    skipped: '국립아시아문화전당은 정문 쪽 정류장 위치입니다. 한희원미술관은 위치를 확인하지 못해 뺐습니다.',
+  },
+  {
+    id: 'daejeon-old-town',
+    country: '한국',
+    region: '대전',
+    name: '소제동과 대흥동',
+    publisher: '한국관광공사',
+    url: 'https://korean.visitkorea.or.kr/detail/rem_detail.do?cotid=54745589-bc18-4439-af71-ff27a307ddfe',
+    published: '2017-09',
+    checked: '2027-01-02',
+    walkStated: false,
+    stops: [
+      transit('소제동', 36.3351155, 127.4387456),
+      walk('대전근현대사전시관', 36.3264608, 127.4206005),
+      walk('대흥동', 36.3265735, 127.4264675),
+      walk('으능정이문화의거리', 36.3282351, 127.4283484),
+    ],
+    skipped: '2017년 글이라 지금과 다를 수 있으니 전시관이 문을 열었는지 확인해 주세요. 대흥동은 대흥동성당 위치입니다.',
+  },
+  {
+    id: 'ulsan-forest-sea',
+    country: '한국',
+    region: '울산',
+    name: '태화강 숲과 동구 바다',
+    publisher: '한국관광공사',
+    url: 'https://access.visitkorea.or.kr/cos/detail.do?cotId=deca8cf6-2444-43d5-a83f-74c126972e55',
+    published: '2018-07',
+    checked: '2027-01-02',
+    walkStated: false,
+    stops: [
+      transit('태화강대공원', 35.5536109, 129.3073912),
+      transit('울산 문화의거리', 35.5562815, 129.3216253),
+      walk('대왕암공원', 35.4923597, 129.4401777),
+      transit('일산해수욕장', 35.495446, 129.4308728),
+      walk('슬도', 35.4780299, 129.4312311),
+    ],
+    skipped: '큰애기야시장은 문화의거리 근처라 따로 넣지 않았습니다.',
+  },
+  {
+    id: 'suwon-hwaseong',
+    country: '한국',
+    region: '수원',
+    name: '수원화성 성곽길',
+    publisher: '수원시',
+    url: 'https://www.suwon.go.kr/sw-www/sw-visitsuwon/sw-visitsuwon-02/sw-visitsuwon-02-02/sw-visitsuwon-02-02-03/sw-visitsuwon-02-02-03-01.jsp',
+    published: '2026-05-12',
+    checked: '2027-01-02',
+    walkStated: true,
+    stops: [
+      walk('팔달문', 37.2775815, 127.0167614),
+      walk('서남각루', 37.2753915, 127.012262),
+      walk('서장대', 37.2807451, 127.010225),
+      walk('화서문', 37.2856096, 127.0096699),
+      walk('장안문', 37.2888318, 127.0142186),
+    ],
+  },
+  {
+    id: 'gangneung-old-sea',
+    country: '한국',
+    region: '강릉',
+    name: '강릉 시장에서 바다까지',
+    publisher: '한국관광공사',
+    url: 'https://english.visitkorea.or.kr/svc/whereToGo/hdrdslt/hdrdsltView.do?crsSn=473883',
+    published: null,
+    checked: '2027-01-02',
+    walkStated: false,
+    stops: [
+      walk('강릉 중앙시장', 37.7541485, 128.8986776),
+      transit('강릉향교', 37.7634, 128.8945694),
+      transit('강릉 선교장', 37.7862044, 128.8847542),
+      walk('강문해변', 37.7958437, 128.9183192),
+    ],
+    skipped: '허균·허난설헌 기념공원은 위치를 확인하지 못해 뺐습니다.',
+  },
+  {
+    id: 'jeju-old-town',
+    country: '한국',
+    region: '제주',
+    name: '제주 원도심 걷기',
+    publisher: '한국관광공사',
+    url: 'https://korean.visitkorea.or.kr/detail/rem_detail.do?cotid=714f2f76-5147-48c6-af57-cf5ba3d187e1',
+    published: '2026-06',
+    checked: '2027-01-02',
+    walkStated: true,
+    stops: [
+      walk('관덕정·제주목 관아', 33.5135112, 126.5215605),
+      walk('오현단', 33.5101902, 126.52546),
+      walk('산지천', 33.5112509, 126.5263879),
+    ],
+    skipped: '관덕정과 제주목 관아는 붙어 있어 하나로 묶었습니다. 오현단은 바로 옆 제주성지 위치입니다. 마지막 구내식당은 뺐습니다.',
+  },
+  {
     id: 'tokyo-asakusa-ueno',
+    country: '일본',
     region: '도쿄',
     name: '아사쿠사와 우에노',
     publisher: 'GO TOKYO',
     url: 'https://www.gotokyo.org/en/story/walks-and-tours/best-of-tokyo/index.html',
     published: '2026-11-16',
+    checked: '2027-01-01',
     walkStated: true,
     stops: [
       walk('센소지', 35.7134032, 139.7955265),
@@ -104,11 +274,13 @@ export const COURSES: readonly Course[] = [
   },
   {
     id: 'tokyo-harajuku-shibuya',
+    country: '일본',
     region: '도쿄',
     name: '요요기, 하라주쿠, 시부야',
     publisher: 'GO TOKYO',
     url: 'https://www.gotokyo.org/en/story/walks-and-tours/best-of-tokyo/index.html',
     published: '2026-11-16',
+    checked: '2027-01-01',
     walkStated: true,
     stops: [
       walk('요요기 공원', 35.6714052, 139.6951716),
@@ -122,11 +294,13 @@ export const COURSES: readonly Course[] = [
   },
   {
     id: 'kyoto-higashiyama',
+    country: '일본',
     region: '교토',
     name: '히가시야마 아침 산책',
     publisher: '교토시 관광협회',
     url: 'https://kyoto.travel/en/itineraries/higashiyama-at-dawn/',
     published: '2026-03-10',
+    checked: '2027-01-01',
     walkStated: true,
     stops: [
       walk('기요미즈데라', 34.994303, 135.7844389),
@@ -137,11 +311,13 @@ export const COURSES: readonly Course[] = [
   },
   {
     id: 'kyoto-fushimi',
+    country: '일본',
     region: '교토',
     name: '후시미 이나리에서 도후쿠지까지',
     publisher: '교토시 관광협회',
     url: 'https://kyoto.travel/en/itineraries/fushimi-inari-tofukuji-hike/',
     published: '2026-11-20',
+    checked: '2027-01-01',
     walkStated: true,
     stops: [
       walk('후시미 이나리 신사', 34.967173, 135.7733546),
@@ -155,11 +331,13 @@ export const COURSES: readonly Course[] = [
   },
   {
     id: 'kyoto-arashiyama',
+    country: '일본',
     region: '교토',
     name: '사가 아라시야마의 숨은 절 6곳',
     publisher: '교토시 관광협회',
     url: 'https://kyoto.travel/en/itineraries/6-hidden-spots-to-visit-in-the-saga-arashiyama-area/',
     published: '2026-01-19',
+    checked: '2027-01-01',
     walkStated: true,
     stops: [
       walk('다이카쿠지', 35.0286821, 135.6794838),
@@ -172,11 +350,13 @@ export const COURSES: readonly Course[] = [
   },
   {
     id: 'osaka-minami',
+    country: '일본',
     region: '오사카',
     name: '오사카 미나미 산책',
     publisher: '오사카 관광국',
     url: 'https://osaka-info.jp/en/modelcourse/minami',
     published: null,
+    checked: '2027-01-01',
     walkStated: true,
     stops: [
       walk('아메리카무라', 34.672085, 135.4979465),
@@ -185,6 +365,107 @@ export const COURSES: readonly Course[] = [
       walk('난바 그랜드 가게쓰', 34.6649644, 135.5036986),
     ],
     skipped: '음식점 3곳은 지도에서 해당 지점인지 확인하지 못해 뺐습니다.',
+  },
+  {
+    id: 'nagoya-center',
+    country: '일본',
+    region: '나고야',
+    name: '사카에와 오스 하루 코스',
+    publisher: '아이치현',
+    url: 'https://aichinow.pref.aichi.jp/en/courses/detail/22',
+    published: null,
+    checked: '2027-01-02',
+    walkStated: true,
+    stops: [
+      transit('나고야역', 35.1707285, 136.8818431),
+      walk('나고야 TV타워', 35.1722972, 136.9083338),
+      transit('오아시스 21', 35.1708482, 136.9095277),
+      walk('오스 상점가', 35.1593589, 136.901099),
+      walk('오스칸논', 35.1596663, 136.8993099),
+    ],
+    skipped: '갈아타는 사카에역과 가미마에즈역은 장소로 넣지 않았습니다.',
+  },
+  {
+    id: 'fukuoka-hakata',
+    country: '일본',
+    region: '후쿠오카',
+    name: '하카타 옛 절 산책',
+    publisher: '후쿠오카시',
+    url: 'https://gofukuoka.jp/plan/detail/37ca2359-b761-4c73-8063-f1232dc84ef7',
+    published: '2025-06-12',
+    checked: '2027-01-02',
+    walkStated: true,
+    stops: [
+      walk('데키마치 공원', 33.5936489, 130.4171358),
+      walk('와카하치만구', 33.5950678, 130.4179263),
+      walk('조텐지', 33.5951418, 130.4171007),
+      walk('도초지', 33.5952317, 130.4138692),
+      walk('류구지', 33.5945042, 130.4134048),
+      walk('묘라쿠지', 33.5959381, 130.4156288),
+      walk('엔가쿠지', 33.5955906, 130.4144378),
+      walk('쇼후쿠지', 33.5970079, 130.4142019),
+    ],
+    skipped: '오쿠노도, 젠도지, 묘텐지는 위치를 확인하지 못해 뺐습니다. 묘라쿠지 앞뒤 구간은 출처의 안내보다 돌아가는 경로로 나올 수 있습니다.',
+  },
+  {
+    id: 'sapporo-center',
+    country: '일본',
+    region: '삿포로',
+    name: '삿포로 시내와 맥주 박물관',
+    publisher: '삿포로 공식 관광 사이트',
+    url: 'https://visit.sapporo.travel/itineraries/02/',
+    published: null,
+    checked: '2027-01-02',
+    walkStated: true,
+    stops: [
+      walk('삿포로 시계탑', 43.0625537, 141.3536448),
+      walk('니조시장', 43.0582472, 141.3584604),
+      walk('삿포로 TV타워', 43.0611129, 141.3564484),
+      walk('오도리공원', 43.0599018, 141.3475101),
+      walk('원조 삿포로 라멘 요코초', 43.0546334, 141.3543328),
+      transit('다누키코지 상점가', 43.0569761, 141.3505831),
+      walk('삿포로 맥주 박물관', 43.0714076, 141.3689962),
+    ],
+  },
+  {
+    id: 'hiroshima-first',
+    country: '일본',
+    region: '히로시마',
+    name: '히로시마 첫 방문 코스',
+    publisher: '히로시마 공식 관광 사이트',
+    url: 'https://dive-hiroshima.com/en/course/first-time',
+    published: null,
+    checked: '2027-01-02',
+    walkStated: true,
+    stops: [
+      walk('슛케이엔', 34.4003377, 132.4674494),
+      walk('히로시마성', 34.4021463, 132.4595399),
+      walk('오리즈루 타워', 34.3956703, 132.4546856),
+      walk('원폭 돔', 34.3954661, 132.4535245),
+      walk('히로시마 평화기념자료관', 34.3918121, 132.4521048),
+      walk('국립 원폭사망자 추도평화기념관', 34.3931122, 132.4534445),
+    ],
+  },
+  {
+    id: 'nagasaki-walk',
+    country: '일본',
+    region: '나가사키',
+    name: '글로버 가든에서 신덴안까지',
+    publisher: '나가사키 공식 관광 사이트',
+    url: 'https://www.discover-nagasaki.com/en/itinerary/detail19',
+    published: null,
+    checked: '2027-01-02',
+    walkStated: true,
+    stops: [
+      walk('글로버 가든', 32.7333666, 129.869055),
+      walk('나가사키 공자묘', 32.7354575, 129.8726153),
+      walk('신치 중화거리', 32.7414507, 129.8753319),
+      walk('소후쿠지', 32.7424935, 129.8833921),
+      walk('메가네바시', 32.7472925, 129.8799892),
+      walk('스와 신사', 32.7540768, 129.8818945),
+      walk('신덴안', 32.757009, 129.8889564),
+    ],
+    skipped: '히가시야마테는 정확한 지점을 확인하지 못해 뺐습니다.',
   },
 ];
 

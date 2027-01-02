@@ -163,6 +163,10 @@ button { cursor: pointer; border: 0; background: none; }
 .modes { display: flex; padding: 2px; border-radius: 10px; background: var(--soft); }
 .modes button { min-height: 40px; padding: 0 12px; font-size: 0.85rem; border-radius: 8px; }
 .modes button[aria-pressed='true'] { font-weight: 700; color: var(--on-accent); background: var(--accent); }
+.choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.choices .action { padding: 0 14px; }
+.choices .action[aria-pressed='true'] { color: var(--on-accent); background: var(--accent); }
+.choices + .card { margin-top: 12px; }
 .leg-result { font-size: 0.95rem; font-variant-numeric: tabular-nums; }
 .leg-result small { display: block; font-size: 0.85rem; color: var(--muted); }
 .pending { color: var(--muted); }

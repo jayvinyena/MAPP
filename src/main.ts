@@ -36,7 +36,7 @@ import {
   type AiPlace,
   type SuggestKind,
 } from './ai';
-import { CHECKED_ON, COURSES, courseRoute, type Course } from './courses';
+import { COURSES, courseRoute, type Course } from './courses';
 import { fetchRoute, reverseName, searchEverywhere, searchPlaces } from './services';
 import { compareArrival, fitsQr, hasLink, makeLink, readLink, receive } from './share';
 import {
@@ -447,14 +447,49 @@ function sourceNote(course: Course): HTMLElement {
   link.href = course.url;
   link.target = '_blank';
   link.rel = 'noopener';
-  note.append('출처 ', link, ` (${course.published ?? '날짜 표시 없음'}) · ${CHECKED_ON} 확인`);
+  note.append('출처 ', link, ` (${course.published ?? '날짜 표시 없음'}) · ${course.checked} 확인`);
   return note;
+}
+
+/** What the course list shows. An empty region means the whole country. */
+let courseFilter: { country: Course['country']; region: string } = { country: '한국', region: '' };
+
+/** A row of buttons of which one is on. */
+function choices(label: string, options: string[], current: string, onPick: (option: string) => void): HTMLElement {
+  const row = el('div', 'choices');
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', label);
+  for (const option of options) {
+    const button = actionButton(option, `pick-${option}`, () => onPick(option));
+    button.setAttribute('aria-pressed', String(option === current));
+    row.append(button);
+  }
+  return row;
+}
+
+function courseFilters(): HTMLElement[] {
+  const { country, region } = courseFilter;
+  const regions = [...new Set(COURSES.filter((c) => c.country === country).map((c) => c.region))];
+  const all = '전체';
+  return [
+    choices('나라', ['한국', '일본'], country, (picked) => {
+      courseFilter = { country: picked as Course['country'], region: '' };
+      update();
+    }),
+    choices('지역', [all, ...regions], region || all, (picked) => {
+      courseFilter = { country, region: picked === all ? '' : picked };
+      update();
+    }),
+  ];
 }
 
 function renderCourses() {
   const heading = el('h2', 'section', '공식 추천 코스');
   const intro = el('p', 'note', '관광청과 지자체가 공개한 코스입니다. 장소 위치와 도보 경로를 확인한 것만 담았습니다.');
-  const cards = COURSES.map((course) => {
+  const shown = COURSES.filter(
+    (c) => c.country === courseFilter.country && (!courseFilter.region || c.region === courseFilter.region),
+  );
+  const cards = shown.map((course) => {
     const card = el('article', 'card');
     const title = el('h2', '', course.name);
     title.append(el('span', 'badge', course.region));
@@ -469,7 +504,7 @@ function renderCourses() {
     card.append(title, el('p', 'via', course.stops.map((s) => s.name).join(' → ')), sourceNote(course), actions);
     return card;
   });
-  rebuild($('routes'), [heading, intro, ...cards]);
+  rebuild($('routes'), [heading, intro, ...courseFilters(), ...cards]);
 }
 
 /** The stops of an unsaved route. `extra` adds lines under a stop's name. */
@@ -506,7 +541,7 @@ function saveButton(route: Route): HTMLButtonElement {
 function courseDetails(course: Course, route: Route): HTMLElement[] {
   const notes = [sourceNote(course)];
   if (course.skipped) notes.push(el('p', 'note', course.skipped));
-  if (!course.walkStated) notes.push(el('p', 'note', '출처에 이동 수단이 없어 거리를 보고 정했습니다. 저장한 뒤 바꿀 수 있습니다.'));
+  if (!course.walkStated) notes.push(el('p', 'note', '출처에 도보나 대중교통 안내가 없어 거리를 보고 정했습니다. 저장한 뒤 바꿀 수 있습니다.'));
   notes.push(el('p', 'note', '운영 시간과 휴무는 출처에서 확인해 주세요.'));
   return [saveButton(route), ...notes, previewStops(route)];
 }
