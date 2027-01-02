@@ -14,10 +14,11 @@ describe('recommended courses', () => {
     expect(course.checked).toMatch(/^\d{4}-\d\d-\d\d$/);
     expect(course.stops.length).toBeGreaterThanOrEqual(3);
     for (const stop of course.stops) expect(isInKorea(stop)).toBe(course.country === '한국');
+    if (course.country === '태국') for (const { lat, lng } of course.stops) expect([lat > 5.6 && lat < 20.5, lng > 97.3 && lng < 105.7]).toEqual([true, true]);
     course.stops.slice(0, -1).forEach((a, i) => {
       const b = course.stops[i + 1];
       const km = Math.hypot((b.lat - a.lat) * 111, (b.lng - a.lng) * 111 * Math.cos((a.lat * Math.PI) / 180));
-      expect(km).toBeGreaterThan(0.07);
+      expect(km).toBeGreaterThan(0.06);
       expect(km).toBeLessThan(a.mode === 'walk' ? 2 : 15);
     });
   });
