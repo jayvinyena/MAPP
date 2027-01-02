@@ -4,6 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#14524a" />
+    <meta name="description" content="목적지를 이어 이동 거리와 시간을 재고 여행 노선을 비교합니다." />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="MAPP" />
     <title>MAPP 여행 노선</title>
   </head>
   <body>
@@ -26,6 +31,15 @@
       <button id="start-course" class="action primary wide" type="button" hidden>추천 코스로 시작하기</button>
       <ol id="stops"></ol>
       <button id="send" class="action wide" type="button" hidden>다른 기기로 보내기</button>
+      <aside id="install" hidden>
+        <b>MAPP을 홈 화면에 추가하세요</b>
+        <p id="install-how" class="note"></p>
+        <p id="install-move" class="note">홈 화면 앱은 노선을 따로 저장합니다. 지금 만든 노선은 "다른 기기로 보내기"에서 링크를 복사해 홈 화면 앱의 "비교" 화면에 붙여넣으세요.</p>
+        <div class="actions">
+          <button id="install-add" class="action primary" type="button" hidden>홈 화면에 추가</button>
+          <button id="install-close" class="action" type="button">다시 보지 않기</button>
+        </div>
+      </aside>
       <div id="suggest-tabs" class="choices" role="group" aria-label="추천 종류" hidden>
         <button id="tab-courses" class="action" type="button">추천 코스</button>
         <button id="tab-ai" class="action" type="button">AI 제안</button>
