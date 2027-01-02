@@ -69,6 +69,11 @@ describe('readTrip', () => {
     expect(name({ mode: 'BUS', routeShortName: '9401', routeId: 'kr_9401' })).toEqual(['9401번']);
   });
 
+  it('says metro for a Bangkok line named by its colour', () => {
+    const blue = { ...ride, routeShortName: 'Blue', agencyName: 'Bangkok Expressway and Metro Public Company Limited' };
+    expect(readTrip({ itineraries: [{ duration: 600, transfers: 0, legs: [blue] }] })!.lines).toEqual(['MRT Blue']);
+  });
+
   it('walks when no ride is quicker', () => {
     const answer = (duration: number) => ({ itineraries: [{ duration, transfers: 0, legs: [ride] }], direct: [{ duration: 2555, legs: [walk] }] });
     expect(readTrip(answer(13_620))).toMatchObject({ duration: 2555, lines: [] });
