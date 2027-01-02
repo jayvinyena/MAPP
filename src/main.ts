@@ -970,7 +970,7 @@ function choices(label: string, options: string[], current: string, onPick: (opt
 }
 
 function countryChoice(): HTMLElement {
-  const row = choices('나라', ['한국', '일본'], courseFilter.country, (picked) => {
+  const row = choices('나라', [...new Set(COURSES.map((c) => c.country))], courseFilter.country, (picked) => {
     courseFilter = { country: picked as Course['country'], region: '' };
     update();
     $('routes').querySelector('.regions')!.scrollLeft = 0;

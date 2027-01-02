@@ -26,4 +26,12 @@ export const COURSE_MINUTES: Record<string, { walk: number; transit: number }> =
   'sapporo-center': { walk: 49, transit: 33 },
   'hiroshima-first': { walk: 46, transit: 0 },
   'nagasaki-walk': { walk: 75, transit: 0 },
+  'bangkok-riverside-temples': { walk: 34, transit: 14 },
+  'bangkok-chinatown-old-city': { walk: 28, transit: 11 },
+  'bangkok-charoen-krung': { walk: 10, transit: 0 },
+  'chiang-mai-royal': { walk: 26, transit: 0 },
+  'chiang-mai-lanna': { walk: 20, transit: 0 },
+  'chiang-mai-history': { walk: 20, transit: 0 },
+  'chiang-rai-city': { walk: 67, transit: 0 },
+  'phuket-old-town': { walk: 32, transit: 0 },
 };

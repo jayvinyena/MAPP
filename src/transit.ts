@@ -98,6 +98,8 @@ function lineName(leg: any): string {
     const operator = OPERATORS[leg.agencyName] ?? leg.agencyName;
     return [operator, bound && `${bound}행`].filter(Boolean).join(' ') || '이름 없는 노선';
   }
+  // The Bangkok metro names its lines by colour alone.
+  if (leg.agencyName?.includes('Bangkok Expressway and Metro')) return `MRT ${name}`;
   return /^[\d-]+$/.test(name) ? `${name}번` : name;
 }
 
