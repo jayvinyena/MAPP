@@ -1,3 +1,4 @@
+import type { IconName } from './icons';
 import { metresBetween, type LatLng } from './route';
 
 export interface Place extends LatLng {
@@ -58,6 +59,36 @@ export function kindOf(row: any): string | undefined {
     return tags?.station === 'light_rail' ? '경전철역' : '기차역';
   }
   return KIND[`${category}/${type}`] ?? KIND_OF_GROUP[category];
+}
+
+const ICON: Partial<Record<IconName, string[]>> = {
+  train: [...STATIONS, '역 건물'],
+  transit: ['버스 터미널', '버스 정류장'],
+  plane: ['공항', '공항 터미널'],
+  cafe: ['카페', '빵집'],
+  food: ['음식점', '술집'],
+  bed: ['숙소'],
+  shop: ['시장', '쇼핑몰', '가게'],
+  nature: ['공원', '해변', '산', '동물원'],
+  sight: ['궁·성', '유적', '관광지', '미술관', '박물관·미술관', '종교 시설', '전망대', '놀이공원', '수족관'],
+};
+
+export function iconOf(kind: string | undefined): IconName {
+  return (Object.keys(ICON) as IconName[]).find((name) => ICON[name]!.includes(kind ?? '')) ?? 'pin';
+}
+
+/** The area and road of a Nominatim result, from large to small. Abroad it starts with the country. */
+export function shortAddress(row: any): string {
+  const a = row.address;
+  if (!a) return row.display_name;
+  const parts = [
+    a.country_code === 'kr' ? '' : a.country,
+    a.province ?? a.state,
+    a.city ?? a.town ?? a.village ?? a.county,
+    a.borough ?? a.city_district ?? a.district,
+    a.road ?? a.suburb ?? a.quarter ?? a.neighbourhood,
+  ];
+  return [...new Set(parts.filter(Boolean))].join(' ') || row.display_name;
 }
 
 /** Keeps the best-ranked of results that are one place mapped several times. */

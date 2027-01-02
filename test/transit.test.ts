@@ -52,6 +52,13 @@ describe('readTrip', () => {
     expect(read('REGIONAL_RAIL').distance).toBeGreaterThan(100_000);
   });
 
+  it('marks the parts that only join stops', () => {
+    const known = { ...ride, mode: 'SUBWAY', legGeometry: { points: '_p~iF~ps|U_ulLnnqC_mqNvxq`@', precision: 5 } };
+    const read = (legs: object[]) => readTrip({ itineraries: [{ duration: 1, transfers: 0, legs }] })!;
+    expect(read([known, { ...known, mode: 'TRAM' }]).parts!.map((p) => p.rough)).toEqual([false, true]);
+    expect(read([known])).not.toHaveProperty('parts');
+  });
+
   it('falls back to walking, and to nothing', () => {
     expect(readTrip({ itineraries: [], direct: [{ duration: 200, legs: [walk] }] })).toMatchObject({ distance: 300, lines: [] });
     expect(readTrip({ itineraries: [], direct: [] })).toBeNull();

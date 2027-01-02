@@ -1,5 +1,5 @@
 import type { LatLng, Mode, RouteResult } from './route';
-import { dropRepeats, kindOf, mergePlaces, readArticles, type Place } from './search';
+import { dropRepeats, kindOf, mergePlaces, readArticles, shortAddress, type Place } from './search';
 import { departureTime, readTrip } from './transit';
 
 /** Runs jobs one at a time, starting at most one per interval. */
@@ -122,12 +122,12 @@ function remember<T>(ask: (query: string) => Promise<T>) {
 
 /** Searches the map data only. */
 export const searchPlaces = remember(async (query): Promise<Place[]> => {
-  const q = new URLSearchParams({ q: query, format: 'jsonv2', limit: '10', extratags: '1', 'accept-language': 'ko' });
+  const q = new URLSearchParams({ q: query, format: 'jsonv2', limit: '10', extratags: '1', addressdetails: '1', 'accept-language': 'ko' });
   const rows: any[] = await askNominatim(`/search?${q}`);
   const places = rows.map((r): Place => ({
     // Some places hold several spellings, as in "오사카성;오사카 성".
     name: (r.name || r.display_name.split(',')[0]).split(';')[0],
-    detail: r.display_name,
+    detail: shortAddress(r),
     lat: Number(r.lat),
     lng: Number(r.lon),
     kind: kindOf(r),

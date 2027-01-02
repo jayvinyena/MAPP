@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COURSES, courseRoute } from '../src/courses';
+import { COURSE_MINUTES } from '../src/courseTimes';
 import { isInKorea } from '../src/route';
 
 describe('recommended courses', () => {
@@ -19,6 +20,14 @@ describe('recommended courses', () => {
       expect(km).toBeGreaterThan(0.07);
       expect(km).toBeLessThan(a.mode === 'walk' ? 2 : 15);
     });
+  });
+
+  it('each have travel times, for the ways they are travelled', () => {
+    expect(Object.keys(COURSE_MINUTES).sort()).toEqual(COURSES.map((c) => c.id).sort());
+    for (const { id, stops } of COURSES) {
+      const used = new Set(stops.slice(0, -1).map((s) => s.mode));
+      expect([id, COURSE_MINUTES[id].walk > 0, COURSE_MINUTES[id].transit > 0]).toEqual([id, used.has('walk'), used.has('transit')]);
+    }
   });
 
   it('makes an independent route each time', () => {
