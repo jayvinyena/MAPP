@@ -111,6 +111,8 @@ button { cursor: pointer; border: 0; background: none; }
 .action { min-height: 44px; padding: 0 16px; border-radius: 10px; font-size: 0.9rem; font-weight: 600; background: var(--soft); }
 .action.primary { color: var(--on-accent); background: var(--accent); }
 .action.wide { width: 100%; margin: 4px 0 8px; }
+a.action { display: flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; }
+#open-all { margin: 8px 0 12px; }
 .action.wide:not(.primary) { color: var(--accent); }
 #stops, .preview-stops { margin: 0; padding: 0; list-style: none; }
 .stop { display: flex; align-items: center; gap: 4px; }

@@ -21,8 +21,10 @@ import {
   legKey,
   naverMapUrl,
   totals,
+  mapParts,
   mapProvider,
   type LatLng,
+  type MapPart,
   type Mode,
   type Stop,
   type Totals,
@@ -409,6 +411,7 @@ function render() {
   $('ai-places').hidden = !stops.length;
   $('stops').hidden = view !== 'route';
   renderInstall();
+  renderOpenAll();
   $('send').hidden = view !== 'route' || !stops.length;
   $('routes').hidden = view === 'route' || (suggesting && suggestTab === 'ai');
   if (preview) {
@@ -769,15 +772,53 @@ function renderLegResult(from: Stop, to: Stop): HTMLElement {
 }
 
 function renderMapLink(from: Stop, to: Stop): HTMLElement {
-  if (mapProvider(from, to) === 'google') {
-    const link = el('a', 'link', '구글 지도로 길안내');
-    link.href = googleMapsUrl(from.mode, from, to);
+  const provider = mapProvider(from, to);
+  return mapLink({ provider, mode: from.mode, stops: [from, to] }, `${MAP_NAME[provider]}로 길안내`, 'link');
+}
+
+const MAP_NAME: Record<MapPart['provider'], string> = { naver: '네이버 지도', google: '구글 지도' };
+
+/** The whole route in as few links as the map apps allow. Two stops need none: their leg has its own. */
+function renderOpenAll() {
+  const box = $('open-all');
+  box.hidden = view !== 'route' || stops.length < 3;
+  if (box.hidden) return;
+  const parts = mapParts(stops, isAndroid || isIOS);
+  if (parts.every((part) => part.stops.length === 2)) {
+    box.replaceChildren(
+      el('p', 'note', '대중교통 구간이나 이동 수단이 바뀌는 구간은 지도 앱에서 한 번에 이어 열 수 없습니다. 구간마다 있는 길안내를 누르세요.'),
+    );
+    return;
+  }
+  const estimate = '여기 나온 거리와 시간은 예상치입니다. 실제 값은 지도 앱에서 확인하세요.';
+  if (parts.length === 1) {
+    const link = mapLink(parts[0], `전체 노선을 ${MAP_NAME[parts[0].provider]}로 열기`, 'action wide');
+    link.dataset.key = 'open-all-0';
+    rebuild(box, [link, el('p', 'note', estimate)]);
+    return;
+  }
+  const links = parts.map((part, i) => {
+    const range = `${part.start + 1}~${part.start + part.stops.length}번`;
+    const link = mapLink(part, `${range} ${MODE_LABEL[part.mode]} · ${MAP_NAME[part.provider]}`, 'action wide');
+    link.dataset.key = `open-all-${i}`;
+    return link;
+  });
+  rebuild(box, [
+    el('h2', 'section', '전체 노선을 지도 앱으로 열기'),
+    el('p', 'note', `이동 수단이 바뀌거나 장소가 많아 ${parts.length}번에 나눠 엽니다. ${estimate}`),
+    ...links,
+  ]);
+}
+
+function mapLink({ provider, mode, stops }: Omit<MapPart, 'start'>, label: string, className: string): HTMLAnchorElement {
+  const link = el('a', className, label);
+  if (provider === 'google') {
+    link.href = googleMapsUrl(mode, stops);
     link.target = '_blank';
     link.rel = 'noopener';
     return link;
   }
-  const link = el('a', 'link', '네이버 지도로 길안내');
-  link.href = naverMapUrl(from.mode, from, to, location.origin, isAndroid);
+  link.href = naverMapUrl(mode, stops, location.origin, isAndroid);
   link.addEventListener('click', (e) => {
     if (!isAndroid && !isIOS) {
       e.preventDefault();

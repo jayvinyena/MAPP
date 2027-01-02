@@ -8,6 +8,7 @@ import {
   legKey,
   naverMapUrl,
   totals,
+  mapParts,
   mapProvider,
   type LegState,
   type Stop,
@@ -96,7 +97,7 @@ describe('map app links', () => {
   });
 
   it('builds the Google link', () => {
-    const url = new URL(googleMapsUrl('transit', seoul, tokyo));
+    const url = new URL(googleMapsUrl('transit', [seoul, tokyo]));
     expect(Object.fromEntries(url.searchParams)).toEqual({
       api: '1',
       origin: '37.5547,126.9707',
@@ -106,18 +107,55 @@ describe('map app links', () => {
   });
 
   it('asks each app for the chosen mode', () => {
-    const google = (['walk', 'car'] as const).map((m) => new URL(googleMapsUrl(m, tokyo, tokyo)).searchParams.get('travelmode'));
+    const google = (['walk', 'car'] as const).map((m) => new URL(googleMapsUrl(m, [tokyo, tokyo])).searchParams.get('travelmode'));
     expect(google).toEqual(['walking', 'driving']);
-    const naver = (['walk', 'car'] as const).map((m) => naverMapUrl(m, seoul, gangnam, 'x', false).split('?')[0]);
+    const naver = (['walk', 'car'] as const).map((m) => naverMapUrl(m, [seoul, gangnam], 'x', false).split('?')[0]);
     expect(naver).toEqual(['nmap://route/walk', 'nmap://route/car']);
   });
 
   it('builds the Naver links with escaped names', () => {
-    const ios = naverMapUrl('transit', seoul, gangnam, 'https://example.com', false);
+    const ios = naverMapUrl('transit', [seoul, gangnam], 'https://example.com', false);
     expect(ios.startsWith('nmap://route/public?slat=37.5547&slng=126.9707&')).toBe(true);
     expect(new URLSearchParams(ios.split('?')[1]).get('dname')).toBe('강남역 & 2번 출구');
-    const android = naverMapUrl('transit', seoul, gangnam, 'https://example.com', true);
+    const android = naverMapUrl('transit', [seoul, gangnam], 'https://example.com', true);
     expect(android).toMatch(/^intent:\/\/route\/public\?.*#Intent;scheme=nmap;.*package=com\.nhn\.android\.nmap;end$/);
+  });
+});
+
+describe('whole route links', () => {
+  const route = (at: typeof seoul, modes: Stop['mode'][]): Stop[] =>
+    modes.map((mode, i) => ({ ...at, lat: at.lat + i / 1000, id: String(i), name: `${i + 1}`, mode }));
+  const shape = (stops: Stop[], phone = true) =>
+    mapParts(stops, phone).map((p) => [p.provider, p.mode, p.start, p.stops.length]);
+  const walks = (n: number) => Array<Stop['mode']>(n).fill('walk');
+
+  it('keeps one way of travelling in one link up to each app\'s limit', () => {
+    expect(shape(route(seoul, walks(7)))).toEqual([['naver', 'walk', 0, 7]]);
+    expect(shape(route(seoul, walks(8)))).toEqual([['naver', 'walk', 0, 7], ['naver', 'walk', 6, 2]]);
+    expect(shape(route(tokyo, walks(11)), false)).toEqual([['google', 'walk', 0, 11]]);
+    expect(shape(route(tokyo, walks(6)))).toEqual([['google', 'walk', 0, 5], ['google', 'walk', 4, 2]]);
+  });
+
+  it('cuts where the mode or the map changes, and at every transit leg', () => {
+    expect(shape(route(seoul, ['walk', 'walk', 'car', 'transit', 'transit', 'walk']))).toEqual([
+      ['naver', 'walk', 0, 3],
+      ['naver', 'car', 2, 2],
+      ['naver', 'transit', 3, 2],
+      ['naver', 'transit', 4, 2],
+    ]);
+    expect(shape([...route(seoul, walks(2)), ...route(tokyo, walks(2))])).toEqual([
+      ['naver', 'walk', 0, 2],
+      ['google', 'walk', 1, 3],
+    ]);
+    expect(mapParts(route(seoul, walks(1)), true)).toEqual([]);
+  });
+
+  it('puts the places between in order', () => {
+    const google = new URL(googleMapsUrl('walk', [tokyo, seoul, gangnam, tokyo])).searchParams;
+    expect(google.get('waypoints')).toBe('37.5547,126.9707|37.4979,127.0276');
+    const naver = new URLSearchParams(naverMapUrl('car', [seoul, gangnam, tokyo, seoul], 'x', false).split('?')[1]);
+    expect([naver.get('v1lat'), naver.get('v1lng'), naver.get('v1name')]).toEqual(['37.4979', '127.0276', gangnam.name]);
+    expect([naver.get('v2name'), naver.get('v3lat'), naver.get('dname')]).toEqual(['도쿄역', null, '서울역']);
   });
 });
 
