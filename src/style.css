@@ -205,6 +205,10 @@ a.action { display: flex; align-items: center; justify-content: center; gap: 7px
 .leg .action.wide { margin: 8px 0 10px; background: var(--tint); }
 .part { display: flex; align-items: center; gap: 12px; min-height: 60px; border-bottom: 1px solid var(--line); color: var(--muted); text-decoration: none; }
 .part-icon { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: var(--soft); }
+.part-leg { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.part-leg .part { border: 0; }
+.segmented.even { margin: 8px 0; }
+.segmented.even .action { flex: 1; padding: 0 4px; }
 .part-label { flex: 1; min-width: 0; padding: 8px 0; }
 .part-label > * { display: block; }
 .part-label b { color: var(--ink); font-size: 0.95rem; }

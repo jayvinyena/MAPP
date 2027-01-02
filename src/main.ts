@@ -1030,12 +1030,27 @@ function retryButton(from: Stop, to: Stop): HTMLElement | null {
 
 const MAP_NAME: Record<MapPart['provider'], string> = { naver: '네이버 지도', google: '구글 지도' };
 
-/** How the course is drawn whole, once the user has switched it. */
+/** Which half of the directions view is open. */
+let directionsBy: 'whole' | 'legs' = 'whole';
+/** How the course is drawn whole, once picked. It never touches the modes picked for each leg. */
 let wholeMode: 'walk' | 'car' | null = null;
 
+/** Buttons side by side, one of them pressed. */
+function segmented<T extends string>(label: string, options: [T, string][], current: T, onPick: (option: T) => void): HTMLElement {
+  const box = el('div', 'segmented even');
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', label);
+  for (const [option, text] of options) {
+    const button = actionButton(text, `${label}-${option}`, () => onPick(option));
+    button.setAttribute('aria-pressed', String(option === current));
+    box.append(button);
+  }
+  return box;
+}
+
 /**
- * Always the same two parts, whatever the route: the course seen whole, then one row per leg. Neither map
- * app joins transit legs, so the whole view of a route with one is drawn on foot or by car.
+ * The course seen whole, or leg by leg, as the user picks. Neither map app joins transit legs, so the
+ * whole view is drawn on foot or by car.
  */
 function renderDirections() {
   const row = (part: Omit<MapPart, 'start'>, title: string, detail: Element | string, key: string) => {
@@ -1050,52 +1065,61 @@ function renderDirections() {
     link.append(mark, label, icon('right', 18));
     return link;
   };
-  const travelled = stops.slice(0, -1).map((stop) => stop.mode);
-  const count = (mode: Mode) => travelled.filter((m) => m === mode).length;
-  const single = travelled.every((mode) => mode === travelled[0]) && travelled[0] !== 'transit';
-  const mode = (!single && wholeMode) || (count('car') > count('walk') ? 'car' : 'walk');
-  const road = { walk: '도보', car: '차량' };
-  const parts = wholeIn(mode, stops, isPhone);
-  const wholes = parts.map((part, i) =>
-    row(
-      part,
-      '코스 전체' + (parts.length > 1 ? ` ${i + 1}/${parts.length}` : ''),
-      `${part.start + 1}~${part.start + part.stops.length}번 장소 · ${road[mode]} · ${MAP_NAME[part.provider]}`,
-      `whole-${part.start}`,
-    ),
-  );
-  const legRows = stops.slice(0, -1).map((from, i) => {
-    const to = stops[i + 1];
-    const provider = mapProvider(from, to);
-    const detail = el('span', '', `${MODE_LABEL[from.mode]} · `);
-    detail.append(legLine(from, to)[1]);
-    return row({ provider, mode: from.mode, stops: [from, to] }, `${i + 1} ${from.name} → ${i + 2} ${to.name}`, detail, `leg-${from.id}`);
-  });
   const children: HTMLElement[] = [];
   // With two stops the one leg is the whole course.
+  const by = stops.length > 2 ? directionsBy : 'legs';
   if (stops.length > 2) {
-    children.push(el('h2', 'section', '코스 전체 보기'));
-    if (!single) {
-      const why = travelled.includes('transit')
-        ? '지도 앱은 대중교통으로 여러 곳을 잇지 못합니다.'
-        : '지도 앱은 여러 이동 수단을 한 번에 잇지 못합니다.';
-      children.push(el('p', 'note', `${why} 그래서 전체 모습은 ${road[mode]} 길로 보여 줍니다.`));
-    }
-    children.push(...wholes);
-    if (!single) {
-      const other = mode === 'walk' ? 'car' : 'walk';
-      const swap = el('button', 'link', `${road[other]} 길로 바꾸기`);
-      swap.type = 'button';
-      swap.dataset.key = 'whole-swap';
-      swap.addEventListener('click', () => {
-        wholeMode = other;
+    children.push(
+      segmented('길안내 방식', [['whole', '한 번에 보기'], ['legs', '구간별로 보기']], by, (picked) => {
+        directionsBy = picked;
         render();
-      });
-      children.push(swap);
-    }
-    children.push(el('h2', 'section', '한 구간씩 길안내'));
+      }),
+    );
   }
-  rebuild($('routes'), [...children, ...legRows, ...finePrint(stops)]);
+  if (by === 'whole') {
+    const travelled = stops.slice(0, -1).map((stop) => stop.mode);
+    const count = (mode: Mode) => travelled.filter((m) => m === mode).length;
+    const mode = wholeMode ?? (count('car') > count('walk') ? 'car' : 'walk');
+    const parts = wholeIn(mode, stops, isPhone);
+    children.push(
+      el('p', 'note', `코스 전체를 이동 수단 하나로 이어서 봅니다.${travelled.includes('transit') ? ' 지도 앱은 대중교통으로 여러 곳을 잇지 못해 도보와 차량만 고를 수 있습니다.' : ''}`),
+      segmented('전체 이동 수단', [['walk', '도보'], ['car', '차량']], mode, (picked) => {
+        wholeMode = picked;
+        render();
+      }),
+      ...parts.map((part, i) =>
+        row(
+          part,
+          '코스 전체 열기' + (parts.length > 1 ? ` ${i + 1}/${parts.length}` : ''),
+          `${part.start + 1}~${part.start + part.stops.length}번 장소 · ${MAP_NAME[part.provider]}`,
+          `whole-${part.start}`,
+        ),
+      ),
+    );
+  } else {
+    const apps = new Set(stops.slice(0, -1).map((from, i) => MAP_NAME[mapProvider(from, stops[i + 1])]));
+    const app = apps.size === 1 ? [...apps][0] : '지도 앱';
+    children.push(el('p', 'note', `구간을 누르면 ${app}${app === '지도 앱' ? '이' : '가'} 열립니다. 구간마다 이동 수단을 바꿀 수 있고, 노선에도 반영됩니다.`));
+    stops.slice(0, -1).forEach((from, i) => {
+      const to = stops[i + 1];
+      const provider = mapProvider(from, to);
+      const box = el('div', 'part-leg');
+      box.append(
+        row(
+          { provider, mode: from.mode, stops: [from, to] },
+          `${i + 1} ${from.name} → ${i + 2} ${to.name}`,
+          legLine(from, to)[1],
+          `leg-${from.id}`,
+        ),
+        segmented(`${i + 1}번에서 ${i + 2}번까지 이동 수단`, MODES.map((mode) => [mode, MODE_LABEL[mode]]), from.mode, (picked) => {
+          from.mode = picked;
+          update();
+        }),
+      );
+      children.push(box);
+    });
+  }
+  rebuild($('routes'), [...children, ...finePrint(stops)]);
 }
 
 function mapLink({ provider, mode, stops }: Omit<MapPart, 'start'>, label: string, className: string): HTMLAnchorElement {
