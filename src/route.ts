@@ -10,7 +10,17 @@ export interface Stop extends LatLng {
   name: string;
   /** How to travel from this stop to the next one. */
   mode: Mode;
+  /** Which day of the trip, from 0. Left out on the first day. Stops are kept in day order. */
+  day?: number;
+  /** Minutes spent here, once chosen. */
+  stay?: number;
+  memo?: string;
 }
+
+export const dayOf = (stop: Stop) => stop.day ?? 0;
+
+/** Whether the route goes from stop `i` to the next. Each day starts afresh. */
+export const isLeg = (stops: readonly Stop[], i: number) => i + 1 < stops.length && dayOf(stops[i]) === dayOf(stops[i + 1]);
 
 export interface RouteResult {
   /** metres */
@@ -78,6 +88,7 @@ export function totals(stops: Stop[], legs: ReadonlyMap<string, LegState>): Tota
     failed: 0,
   };
   for (let i = 0; i < stops.length - 1; i++) {
+    if (!isLeg(stops, i)) continue;
     const { mode } = stops[i];
     const leg = legs.get(legKey(mode, stops[i], stops[i + 1]));
     if (leg?.status === 'done') {
