@@ -23,10 +23,14 @@
         </div>
         <div id="summary" aria-live="polite"></div>
       </header>
+      <button id="start-course" class="action primary wide" type="button" hidden>추천 코스로 시작하기</button>
       <ol id="stops"></ol>
       <button id="send" class="action wide" type="button" hidden>다른 기기로 보내기</button>
+      <div id="suggest-tabs" class="choices" role="group" aria-label="추천 종류" hidden>
+        <button id="tab-courses" class="action" type="button">추천 코스</button>
+        <button id="tab-ai" class="action" type="button">AI 제안</button>
+      </div>
       <div id="ai" hidden>
-        <h2 class="section">AI에게 제안받기</h2>
         <p id="ai-status" role="status"></p>
         <form id="ai-key">
           <p class="note">

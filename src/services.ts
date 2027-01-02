@@ -1,5 +1,5 @@
 import type { LatLng, Mode, RouteResult } from './route';
-import { mergePlaces, readArticles, type Place } from './search';
+import { dropRepeats, kindOf, mergePlaces, readArticles, type Place } from './search';
 import { departureTime, readTrip } from './transit';
 
 /** Runs jobs one at a time, starting at most one per interval. */
@@ -24,9 +24,12 @@ const geocoding = createQueue(1100);
 // Transitous sets no rate, but asks to be told about more than some 720 requests a day.
 const timetables = createQueue(1100);
 
+/** The server answered, and there is no way to travel between the two places. */
+export class NoRouteError extends Error {}
+
 class HttpError extends Error {
   constructor(
-    status: number,
+    readonly status: number,
     /** How long the server asks clients to wait. Null when it does not say. */
     readonly retryAfterMs: number | null,
   ) {
@@ -58,9 +61,12 @@ export function fetchRoute(
     const data = await getJson(
       `https://routing.openstreetmap.de/${PROFILE[mode]}/route/v1/driving/` +
         `${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`,
-    );
+    ).catch((e) => {
+      // OSRM answers 400 when the places are not connected.
+      throw e instanceof HttpError && e.status === 400 ? new NoRouteError() : e;
+    });
     const route = data.routes?.[0];
-    if (data.code !== 'Ok' || !route) throw new Error(data.code ?? 'NoRoute');
+    if (data.code !== 'Ok' || !route) throw new NoRouteError();
     return { distance: route.distance, duration: route.duration, path: route.geometry.coordinates };
   });
 }
@@ -78,7 +84,7 @@ function fetchTrip(from: LatLng, to: LatLng, wanted: () => boolean): Promise<Rou
       language: 'ko',
     });
     const trip = readTrip(await getJson(`https://api.transitous.org/api/v6/plan?${q}`));
-    if (!trip) throw new Error('NoRoute');
+    if (!trip) throw new NoRouteError();
     return trip;
   });
 }
@@ -116,15 +122,17 @@ function remember<T>(ask: (query: string) => Promise<T>) {
 
 /** Searches the map data only. */
 export const searchPlaces = remember(async (query): Promise<Place[]> => {
-  const q = new URLSearchParams({ q: query, format: 'jsonv2', limit: '6', 'accept-language': 'ko' });
+  const q = new URLSearchParams({ q: query, format: 'jsonv2', limit: '10', extratags: '1', 'accept-language': 'ko' });
   const rows: any[] = await askNominatim(`/search?${q}`);
-  return rows.map((r) => ({
+  const places = rows.map((r): Place => ({
     // Some places hold several spellings, as in "오사카성;오사카 성".
     name: (r.name || r.display_name.split(',')[0]).split(';')[0],
     detail: r.display_name,
     lat: Number(r.lat),
     lng: Number(r.lon),
+    kind: kindOf(r),
   }));
+  return dropRepeats(places);
 });
 
 const LONGEST_WAIT_MS = 3000;
@@ -151,19 +159,19 @@ const searchArticles = remember(async (query) => {
   });
 });
 
-/** Searches the map data and Wikipedia together. Fails only when nothing was found and one of them did not answer. */
-export async function searchEverywhere(query: string): Promise<Place[]> {
+/**
+ * Searches the map data and Wikipedia together. Fails when nothing was found and the map search did not answer.
+ * `incomplete` tells that Wikipedia did not answer, so a place it knows may be missing.
+ */
+export async function searchEverywhere(query: string): Promise<{ places: Place[]; incomplete: boolean }> {
   const [mapped, articles] = await Promise.allSettled([searchPlaces(query), searchArticles(query)]);
   const places = mergePlaces(
     query,
     mapped.status === 'fulfilled' ? mapped.value : [],
     articles.status === 'fulfilled' ? articles.value : [],
   );
-  if (!places.length) {
-    if (mapped.status === 'rejected') throw mapped.reason;
-    if (articles.status === 'rejected') throw articles.reason;
-  }
-  return places;
+  if (!places.length && mapped.status === 'rejected') throw mapped.reason;
+  return { places, incomplete: articles.status === 'rejected' };
 }
 
 export async function reverseName({ lat, lng }: LatLng): Promise<string | null> {

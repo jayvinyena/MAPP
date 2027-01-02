@@ -7,6 +7,7 @@ import {
   LngLatBounds,
   Map as MapView,
   Marker,
+  Popup,
   setWorkerUrl,
   type GeoJSONSource,
 } from 'maplibre-gl';
@@ -37,7 +38,7 @@ import {
   type SuggestKind,
 } from './ai';
 import { COURSES, courseRoute, type Course } from './courses';
-import { fetchRoute, reverseName, searchEverywhere, searchPlaces } from './services';
+import { NoRouteError, fetchRoute, reverseName, searchEverywhere, searchPlaces } from './services';
 import { compareArrival, fitsQr, hasLink, makeLink, readLink, receive } from './share';
 import {
   STORAGE_KEY,
@@ -75,6 +76,8 @@ interface Preview {
   received?: boolean;
 }
 let preview: Preview | null = null;
+/** Which half of the 추천 view is open. */
+let suggestTab: 'courses' | 'ai' = 'courses';
 /** What the share view is sending. */
 let outgoing: { title: string; link: string } | null = null;
 const markers: Marker[] = [];
@@ -113,7 +116,20 @@ map.addControl(
   }),
   'top-left',
 );
-map.addControl(new GeolocateControl({ positionOptions: { enableHighAccuracy: true } }), 'bottom-right');
+const attribution = map.getContainer().querySelector('.maplibregl-ctrl-attrib')!;
+// On phones the credits open over the map. They stay a tap away after everyone had time to see them.
+setTimeout(() => attribution.classList.remove('maplibregl-compact-show'), 5000);
+
+const geolocate = new GeolocateControl({ positionOptions: { enableHighAccuracy: true } });
+map.addControl(geolocate, 'bottom-right');
+const LOCATION_DENIED = '위치 권한이 꺼져 있습니다. 브라우저의 사이트 설정에서 위치를 허용해 주세요.';
+geolocate.on('error', (e) =>
+  toast(e.code === 1 ? LOCATION_DENIED : '현재 위치를 찾지 못했습니다. 잠시 후 다시 시도해 주세요.'),
+);
+// The library disables the button once permission is denied. Style.css lets those clicks through to its box.
+map.getContainer().querySelector('.maplibregl-ctrl-geolocate')!.parentElement!.addEventListener('click', (e) => {
+  if ((e.currentTarget as HTMLElement).querySelector(':disabled')) toast(LOCATION_DENIED);
+});
 
 map.on('style.load', () => {
   for (const layer of map.getStyle().layers) {
@@ -143,17 +159,48 @@ map.on('style.load', () => {
 map.on('click', (e) => {
   if (preview) return toast('미리보기 중입니다. 목록으로 돌아간 뒤 지도에서 추가할 수 있습니다.');
   const at = { lat: e.lngLat.lat, lng: e.lngLat.wrap().lng };
-  const stop = addStop({ ...at, name: '지도에서 찍은 위치' });
+  askToAdd(at);
+});
+
+let popup: Popup | null = null;
+
+/** Shows what was tapped. Only the button adds it, as a stray tap must not change the route. */
+function askToAdd(at: LatLng) {
+  popup?.remove();
+  let name = '지도에서 찍은 위치';
+  let stop: Stop | null = null;
+  const title = el('b', '', '장소 이름 찾는 중');
+  const add = actionButton('목적지로 추가', 'add-point', () => {
+    stop = addStop({ ...at, name });
+  });
+  add.classList.add('primary');
+  const box = el('div', 'tapped');
+  box.append(title, add);
+  popup = new Popup({ maxWidth: '260px', focusAfterOpen: false }).setLngLat([at.lng, at.lat]).setDOMContent(box).addTo(map);
   reverseName(at)
-    .then((name) => {
-      if (name) {
-        stop.name = name;
+    .then((found) => {
+      if (found) name = found;
+      if (found && stop) {
+        stop.name = found;
         save();
         render();
       }
     })
-    .catch(() => undefined); // The placeholder name still works.
-});
+    .catch(() => undefined) // The placeholder name still works.
+    .finally(() => (title.textContent = name));
+}
+
+/** Points out the list row of a tapped pin. */
+function showStop(index: number) {
+  popup?.remove();
+  const rows = document.querySelectorAll<HTMLElement>(preview ? '#routes .stop' : '#stops .stop');
+  const row = rows[index];
+  if (!row || (!preview && view !== 'route')) return toast(shownRoute().stops[index].name);
+  row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  row.classList.remove('found');
+  void row.offsetWidth; // Restarts the animation.
+  row.classList.add('found');
+}
 
 /** Legs without a measured route are drawn as a dashed straight line. */
 function lineData(): FeatureCollection {
@@ -186,7 +233,9 @@ function fitStops() {
   map.resize(); // The sheet may have just grown and shrunk the map.
   const bounds = new LngLatBounds();
   for (const s of shown) bounds.extend([s.lng, s.lat]);
-  map.fitBounds(bounds, { padding: { top: 140, bottom: 40, left: 40, right: 40 }, maxZoom: 15, duration: 600 });
+  // Keeps pins clear of the search box and the credits under it.
+  const top = attribution.getBoundingClientRect().bottom - map.getContainer().getBoundingClientRect().top + 24;
+  map.fitBounds(bounds, { padding: { top, bottom: 40, left: 40, right: 40 }, maxZoom: 15, duration: 600 });
 }
 
 // ---- State ----
@@ -218,17 +267,47 @@ function shownRoute(): Route {
   return preview?.route ?? currentRoute();
 }
 
+// ---- Back button: lists are one step into the history, previews opened from a list two ----
+
+let depth: number = history.state?.depth ?? 0;
+
+function syncHistory() {
+  const wanted = preview ? (preview.received ? 1 : 2) : view === 'route' ? 0 : 1;
+  if (wanted < depth) {
+    history.go(wanted - depth);
+  } else if (wanted > depth) {
+    const url = location.href;
+    // Going back from a received route must not open its link again.
+    if (depth === 0) clearHash();
+    for (let d = depth + 1; d <= wanted; d++) history.pushState({ depth: d }, '', url);
+  }
+  depth = wanted;
+}
+
+window.addEventListener('popstate', (e) => {
+  const now: number = e.state?.depth ?? 0;
+  if (now === depth) return;
+  const goingUp = now < depth;
+  depth = now;
+  if (hasLink(location.hash) && !e.state) return; // A link was just opened here. The hashchange event handles it.
+  showView(goingUp && now === 1 ? 'courses' : 'route');
+});
+
 function showView(next: View) {
+  popup?.remove();
   cancelAsk();
   clearHash();
   view = next;
   preview = null;
+  syncHistory();
   update();
   $('sheet').scrollTop = 0;
 }
 
 function showPreview(next: Preview) {
+  popup?.remove();
   preview = next;
+  syncHistory();
   update();
   $('sheet').scrollTop = 0;
   fitStops();
@@ -249,14 +328,19 @@ function addStop(place: LatLng & { name: string }): Stop {
     lng: place.lng,
     mode: stops.at(-1)?.mode ?? 'walk',
   };
+  const route = currentRoute();
   stops.push(stop);
-  cancelAsk();
-  clearHash();
-  view = 'route';
-  preview = null;
-  update();
+  showView('route');
   $('stops').lastElementChild?.scrollIntoView({ block: 'nearest' });
+  toast('목적지를 추가했습니다.', { label: '되돌리기', run: () => dropStop(route, stop) });
   return stop;
+}
+
+function dropStop(route: Route, stop: Stop) {
+  const at = route.stops.indexOf(stop);
+  if (at < 0) return;
+  route.stops.splice(at, 1);
+  update();
 }
 
 /** Call after any change to the routes. */
@@ -291,9 +375,9 @@ function loadLeg(from: Stop, to: Stop, shape: boolean) {
       if (route) legs.set(key, { status: 'done', route });
       else if (!known) legs.delete(key);
     })
-    .catch(() => {
+    .catch((e) => {
       // Saved numbers stay usable when only the line failed to load.
-      if (!known) legs.set(key, { status: 'error' });
+      if (!known) legs.set(key, { status: 'error', noRoute: e instanceof NoRouteError });
     })
     .finally(() => {
       shapesLoading.delete(key);
@@ -317,11 +401,15 @@ function render() {
   $('toggle').textContent = inList ? '목록' : view === 'route' ? `비교 (${book.routes.length})` : '닫기';
   $('toggle').setAttribute('aria-label', inList ? '추천 목록으로' : view === 'route' ? `노선 비교, ${book.routes.length}개` : '닫기');
   $('summary').hidden = preview ? !preview.joined : view !== 'route';
-  $('ai').hidden = view !== 'courses' || !!preview;
+  const suggesting = view === 'courses' && !preview;
+  $('suggest-tabs').hidden = !suggesting;
+  for (const tab of ['courses', 'ai']) $(`tab-${tab}`).setAttribute('aria-pressed', String(tab === suggestTab));
+  $('ai').hidden = !suggesting || suggestTab !== 'ai';
+  $('start-course').hidden = view !== 'route' || !!stops.length;
   $('ai-places').hidden = !stops.length;
   $('stops').hidden = view !== 'route';
   $('send').hidden = view !== 'route' || !stops.length;
-  $('routes').hidden = view === 'route';
+  $('routes').hidden = view === 'route' || (suggesting && suggestTab === 'ai');
   if (preview) {
     renderSummary(preview.route.stops);
     rebuild($('routes'), preview.details());
@@ -342,7 +430,8 @@ function render() {
 function renderTotal(t: Totals): HTMLElement {
   const line = el('p', 'total');
   if (t.counted) line.append(el('strong', '', formatDistance(t.distance)), ` · ${formatDuration(t.duration)}`);
-  else line.textContent = '경로를 계산하지 못했거나 계산 중입니다';
+  else if (t.missing > t.noRoute + t.failed) line.textContent = '경로를 계산하는 중입니다';
+  else line.textContent = t.failed ? '경로 서버에 연결하지 못했습니다' : '이 이동 수단으로 가는 경로가 없습니다';
   return line;
 }
 
@@ -351,18 +440,28 @@ function renderSummary(stops: Stop[]) {
   if (stops.length < 2) {
     box.replaceChildren(
       el('p', 'total', stops.length ? '다음 목적지를 추가하세요' : '첫 목적지를 추가하세요'),
-      el('p', 'note', '검색하거나 지도를 누르면 추가됩니다. 추천 코스로 시작해도 됩니다.'),
+      el('p', 'note', '위에서 장소를 검색하거나 지도에서 원하는 곳을 누르세요.'),
     );
     return;
   }
   const t = totals(stops, legs);
   box.replaceChildren(renderTotal(t));
   const notes: string[] = [];
-  if (t.counted && t.missing) notes.push(`아직 반영되지 않은 구간 ${t.missing}개`);
+  if (t.counted) notes.push(...missingNotes(t));
   const uses = (mode: Mode) => stops.some((s, i) => i < stops.length - 1 && s.mode === mode);
   if (uses('car')) notes.push('차량 시간은 교통 상황 미반영');
   if (notes.length) box.append(el('p', 'note', notes.join(' · ')));
   if (uses('transit')) box.append(transitNote());
+}
+
+/** Why the total leaves legs out. */
+function missingNotes(t: Totals): string[] {
+  const loading = t.missing - t.noRoute - t.failed;
+  return [
+    ...(loading ? [`계산 중인 구간 ${loading}개`] : []),
+    ...(t.noRoute ? [`경로가 없어 뺀 구간 ${t.noRoute}개`] : []),
+    ...(t.failed ? [`연결 오류로 뺀 구간 ${t.failed}개`] : []),
+  ];
 }
 
 function transitNote(): HTMLElement {
@@ -408,7 +507,7 @@ function renderRoutes() {
       const parts = (['walk', 'transit', 'car'] as const)
         .filter((m) => t.byMode[m].distance)
         .map((m) => `${MODE_LABEL[m]} ${formatDistance(t.byMode[m].distance)}, ${formatDuration(t.byMode[m].duration)}`);
-      if (t.counted && t.missing) parts.push(`미반영 ${t.missing}구간`);
+      if (t.counted) parts.push(...missingNotes(t));
       if (parts.length) card.append(el('p', 'note', parts.join(' · ')));
       card.append(el('p', 'via', route.stops.map((s) => s.name).join(' → ')));
     }
@@ -474,6 +573,7 @@ function courseFilters(): HTMLElement[] {
   return [
     choices('나라', ['한국', '일본'], country, (picked) => {
       courseFilter = { country: picked as Course['country'], region: '' };
+      $('routes').querySelector('.one-row')!.scrollLeft = 0;
       update();
     }),
     choices('지역', [all, ...regions], region || all, (picked) => {
@@ -484,7 +584,6 @@ function courseFilters(): HTMLElement[] {
 }
 
 function renderCourses() {
-  const heading = el('h2', 'section', '공식 추천 코스');
   const intro = el('p', 'note', '관광청과 지자체가 공개한 코스입니다. 장소 위치와 도보 경로를 확인한 것만 담았습니다.');
   const shown = COURSES.filter(
     (c) => c.country === courseFilter.country && (!courseFilter.region || c.region === courseFilter.region),
@@ -504,7 +603,12 @@ function renderCourses() {
     card.append(title, el('p', 'via', course.stops.map((s) => s.name).join(' → ')), sourceNote(course), actions);
     return card;
   });
-  rebuild($('routes'), [heading, intro, ...courseFilters(), ...cards]);
+  const [countries, regions] = courseFilters();
+  regions.classList.add('one-row');
+  // Every render builds the row anew, so carry over how far it was scrolled.
+  const scrolled = $('routes').querySelector('.one-row')?.scrollLeft ?? 0;
+  rebuild($('routes'), [countries, regions, intro, ...cards]);
+  regions.scrollLeft = scrolled;
 }
 
 /** The stops of an unsaved route. `extra` adds lines under a stop's name. */
@@ -581,8 +685,16 @@ function renderStops() {
     remove.type = 'button';
     remove.setAttribute('aria-label', `${stop.name} 삭제`);
     remove.addEventListener('click', () => {
-      stops.splice(stops.indexOf(stop), 1);
-      update();
+      const route = currentRoute();
+      const at = route.stops.indexOf(stop);
+      dropStop(route, stop);
+      toast(`${stop.name} 삭제함`, {
+        label: '되돌리기',
+        run: () => {
+          route.stops.splice(at, 0, stop);
+          update();
+        },
+      });
     });
     const up = moveButton(stop, i, -1);
     const down = moveButton(stop, i, 1);
@@ -640,8 +752,11 @@ function renderLegResult(from: Stop, to: Stop): HTMLElement {
     if (lines) result.append(el('small', '', lines.length ? lines.join(' → ') : '걸어가는 편이 빠름'));
     return result;
   }
+  if (state?.status === 'error' && state.noRoute) {
+    return el('span', 'leg-result pending', '경로 없음. 다른 이동 수단을 골라 보세요.');
+  }
   if (state?.status === 'error') {
-    const retry = el('button', 'link', '경로 없음, 다시 시도');
+    const retry = el('button', 'link', '연결 오류, 다시 시도');
     retry.type = 'button';
     retry.addEventListener('click', () => {
       legs.delete(key);
@@ -665,7 +780,10 @@ function renderMapLink(from: Stop, to: Stop): HTMLElement {
   link.addEventListener('click', (e) => {
     if (!isAndroid && !isIOS) {
       e.preventDefault();
-      toast('네이버 지도 앱이 있는 휴대폰에서 열 수 있습니다.');
+      toast('네이버 지도 길안내는 휴대폰 앱에서 열립니다.', {
+        label: '휴대폰으로 노선 보내기',
+        run: () => openShare([currentRoute()]),
+      });
     } else if (isIOS) {
       // iOS gives no signal when the app is missing, so offer the store if we are still visible.
       setTimeout(() => {
@@ -682,8 +800,14 @@ function renderMapLink(from: Stop, to: Stop): HTMLElement {
 function renderMarkers() {
   while (markers.length) markers.pop()!.remove();
   shownRoute().stops.forEach((stop, i) => {
-    const pin = el('div', 'pin', String(i + 1));
+    const pin = el('button', 'pin', String(i + 1));
+    pin.type = 'button';
+    pin.addEventListener('click', (e) => {
+      e.stopPropagation(); // Otherwise the map takes it as a tap on the ground.
+      showStop(i);
+    });
     markers.push(new Marker({ element: pin }).setLngLat([stop.lng, stop.lat]).addTo(map));
+    pin.setAttribute('aria-label', `${i + 1}번 ${stop.name}`);
   });
 }
 
@@ -720,15 +844,20 @@ $<HTMLFormElement>('search').addEventListener('submit', async (e) => {
   const id = ++searchId;
   showResults([el('li', 'note', '검색 중')]);
   try {
-    const places = await searchEverywhere(query);
+    const { places, incomplete } = await searchEverywhere(query);
     if (id !== searchId) return;
-    if (!places.length) return showResults([el('li', 'note', '결과가 없습니다. 해외 장소는 영어나 현지어로 찾아보세요.')]);
+    if (!places.length) {
+      const hint = '결과가 없습니다. 지점 이름을 빼거나, 해외 장소는 영어나 현지어로 찾아보세요.';
+      return showResults([
+        el('li', 'note', incomplete ? `${hint} 위키백과가 응답하지 않아 일부 장소가 빠졌을 수 있습니다.` : hint),
+      ]);
+    }
     showResults(
       places.map((place) => {
         const item = el('li');
         const button = el('button');
         button.type = 'button';
-        button.append(el('b', '', place.name), el('small', '', place.detail));
+        button.append(el('b', '', place.name), el('small', '', [place.kind, place.detail].filter(Boolean).join(' · ')));
         button.addEventListener('click', () => {
           addStop(place);
           input.value = '';
@@ -851,7 +980,8 @@ function placeList(route: Route, extra: (i: number) => HTMLElement[]): HTMLEleme
       stop.mode = stops.at(-1)?.mode ?? 'walk';
       stops.push(stop);
       update();
-      toast(`${currentRoute().name} 끝에 추가했습니다.`);
+      const route = currentRoute();
+      toast(`${route.name} 끝에 추가했습니다.`, { label: '되돌리기', run: () => dropStop(route, stop) });
     });
     add.disabled = added;
     add.setAttribute('aria-label', `${stop.name} ${add.textContent}`);
@@ -972,7 +1102,7 @@ const pasteForm = el('form');
 }
 
 function clearHash() {
-  if (hasLink(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+  if (hasLink(location.hash)) history.replaceState(history.state, '', location.pathname + location.search);
 }
 
 async function openLink(text: string): Promise<boolean> {
@@ -1077,7 +1207,19 @@ $('toggle').addEventListener('click', () => {
   showView(preview?.received ? 'route' : wasPreview ? 'courses' : view === 'route' ? 'compare' : 'route');
   if (wasPreview || view === 'route') fitStops();
 });
-$('open-courses').addEventListener('click', () => showView('courses'));
+for (const id of ['open-courses', 'start-course']) {
+  $(id).addEventListener('click', () => {
+    if (id === 'start-course') suggestTab = 'courses';
+    showView('courses');
+  });
+}
+for (const tab of ['courses', 'ai'] as const) {
+  $(`tab-${tab}`).addEventListener('click', () => {
+    suggestTab = tab;
+    render();
+    $('sheet').scrollTop = 0;
+  });
+}
 
 renderAsk('');
 update();
@@ -1086,4 +1228,5 @@ const openHash = () => {
   if (hasLink(location.hash)) openLink(location.hash);
 };
 window.addEventListener('hashchange', openHash);
-openHash();
+if (hasLink(location.hash)) openHash();
+else syncHistory(); // A reload starts on the route, whatever was open before.
