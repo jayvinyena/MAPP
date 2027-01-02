@@ -161,6 +161,11 @@ export function mapParts(stops: Stop[], phone: boolean): MapPart[] {
   return parts;
 }
 
+/** The same places, all travelled one way, so that a mixed route can be seen whole. */
+export function wholeIn(mode: Mode, stops: Stop[], phone: boolean): MapPart[] {
+  return mapParts(stops.map((stop) => ({ ...stop, mode })), phone);
+}
+
 const GOOGLE_MODE: Record<Mode, string> = { walk: 'walking', transit: 'transit', car: 'driving' };
 
 /** Directions through the places in order. */
@@ -206,4 +211,22 @@ export function naverMapUrl(mode: Mode, places: Named[], appName: string, androi
   return android
     ? `intent://${path}?${query}#Intent;scheme=nmap;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;package=com.nhn.android.nmap;end`
     : `nmap://${path}?${query}`;
+}
+
+const NAVER_WEB_MODE: Record<Mode, string> = { walk: 'walk', transit: 'transit', car: 'car' };
+
+/**
+ * Naver Map's website, for computers. Naver does not document this address, so it may change without notice.
+ * It reads start/end/waypoints/mode, with places in Web Mercator metres and waypoints joined by colons.
+ */
+export function naverWebUrl(mode: Mode, places: Named[]): string {
+  const half = 20037508.342789244;
+  const point = ({ lat, lng, name }: Named) => {
+    const x = (lng * half) / 180;
+    const y = (Math.log(Math.tan(((90 + lat) * Math.PI) / 360)) / Math.PI) * half;
+    // These marks separate the address's own parts.
+    return `${x.toFixed(2)},${y.toFixed(2)},${encodeURIComponent(name.replace(/[/:,]/g, ' '))},,`;
+  };
+  const between = places.slice(1, -1).map(point).join(':') || '-';
+  return `https://map.naver.com/p/directions/${point(places[0])}/${point(places.at(-1)!)}/${between}/${NAVER_WEB_MODE[mode]}`;
 }

@@ -20,9 +20,11 @@ import {
   googleMapsUrl,
   legKey,
   naverMapUrl,
+  naverWebUrl,
   totals,
   mapParts,
   mapProvider,
+  wholeIn,
   type LatLng,
   type MapPart,
   type Mode,
@@ -63,6 +65,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const LINE_COLOR: Record<Mode, string> = { walk: '#e8590c', transit: '#2563c9', car: '#7048b6' };
 const isAndroid = /Android/i.test(navigator.userAgent);
 const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+const isPhone = isAndroid || isIOS;
 
 let { book, legs } = parse(readStorage());
 /** The open route's stops. */
@@ -933,28 +936,48 @@ const MAP_NAME: Record<MapPart['provider'], string> = { naver: '네이버 지도
 
 /** The whole route in as few links as the map apps allow. */
 function renderDirections() {
-  const parts = mapParts(stops, isAndroid || isIOS);
+  const parts = mapParts(stops, isPhone);
   const oneApp = parts.every((part) => part.provider === parts[0].provider);
-  const links = parts.map((part, i) => {
-    const last = part.start + part.stops.length;
+  const partLink = (part: MapPart, title: string, key: string) => {
     const link = mapLink(part, '', 'part');
-    link.dataset.key = `part-${i}`;
+    link.dataset.key = key;
     const mark = el('span', `part-icon ${part.mode}`);
     mark.append(icon(part.mode));
     const label = el('span', 'part-label');
     label.append(
-      el('b', '', `${part.start + 1}~${last}번 ${MODE_LABEL[part.mode]}`),
+      el('b', '', title),
       el('small', '', `${part.stops[0].name}에서 ${part.stops.at(-1)!.name}까지${oneApp ? '' : ` · ${MAP_NAME[part.provider]}`}`),
     );
     link.append(mark, label, icon('right', 18));
     return link;
-  });
+  };
+  const range = (part: MapPart) => `${part.start + 1}~${part.start + part.stops.length}번`;
+  const links = parts.map((part, i) => partLink(part, `${range(part)} ${MODE_LABEL[part.mode]}`, `part-${i}`));
   const app = oneApp ? MAP_NAME[parts[0].provider] : '지도 앱';
-  const intro =
-    parts.length > 1
-      ? `${app}${oneApp ? '로' : '으로'} ${parts.length}번에 나눠 엽니다. 대중교통 구간과 이동 수단이 바뀌는 곳, 장소가 많은 곳에서 나뉩니다.`
-      : `노선 전체가 ${app}에서 한 번에 열립니다.`;
-  rebuild($('routes'), [el('p', 'note', intro), ...links, ...finePrint(stops)]);
+  // Travelling one way throughout is the only way to see a mixed or transit route whole.
+  const wholes = (['walk', 'car'] as const)
+    .map((mode) => wholeIn(mode, stops, isPhone))
+    .filter((whole) => whole.length < parts.length);
+  const children: HTMLElement[] = [];
+  if (wholes.length) {
+    children.push(
+      el('h2', 'section', '코스 전체 보기'),
+      el('p', 'note', `${app}${oneApp ? '는' : '은'} 대중교통이나 섞인 이동 수단을 한 번에 이어서 열지 못합니다. 전체 모습은 도보나 차량 하나로 봅니다.`),
+      ...wholes.flatMap((whole) =>
+        whole.map((part) =>
+          partLink(part, `${whole.length > 1 ? range(part) : '전체'} ${MODE_LABEL[part.mode]}`, `whole-${part.mode}-${part.start}`),
+        ),
+      ),
+      el('h2', 'section', '고른 이동 수단대로 나눠 열기'),
+    );
+  } else {
+    children.push(
+      el('p', 'note', parts.length > 1
+        ? `${app}${oneApp ? '로' : '으로'} ${parts.length}번에 나눠 엽니다. 이동 수단이 바뀌거나 장소가 많은 곳에서 나뉩니다.`
+        : `노선 전체가 ${app}에서 한 번에 열립니다.`),
+    );
+  }
+  rebuild($('routes'), [...children, ...links, ...finePrint(stops)]);
 }
 
 function mapLink({ provider, mode, stops }: Omit<MapPart, 'start'>, label: string, className: string): HTMLAnchorElement {
@@ -965,15 +988,15 @@ function mapLink({ provider, mode, stops }: Omit<MapPart, 'start'>, label: strin
     link.rel = 'noopener';
     return link;
   }
+  if (!isPhone) {
+    link.href = naverWebUrl(mode, stops);
+    link.target = '_blank';
+    link.rel = 'noopener';
+    return link;
+  }
   link.href = naverMapUrl(mode, stops, location.origin, isAndroid);
-  link.addEventListener('click', (e) => {
-    if (!isAndroid && !isIOS) {
-      e.preventDefault();
-      toast('네이버 지도 길안내는 휴대폰 앱에서 열립니다.', {
-        label: '휴대폰으로 노선 보내기',
-        run: () => openShare([currentRoute()]),
-      });
-    } else if (isIOS) {
+  if (isIOS) {
+    link.addEventListener('click', () => {
       // iOS gives no signal when the app is missing, so offer the store if we are still visible.
       setTimeout(() => {
         if (!document.hidden) toast('열리지 않으면 네이버 지도 앱을 설치해 주세요.', {
@@ -981,8 +1004,8 @@ function mapLink({ provider, mode, stops }: Omit<MapPart, 'start'>, label: strin
           href: 'https://apps.apple.com/kr/app/id311867728',
         });
       }, 1500);
-    }
-  });
+    });
+  }
   return link;
 }
 
