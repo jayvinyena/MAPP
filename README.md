@@ -31,7 +31,7 @@ npm run build    # dist/에 배포용 파일 생성
 
 구간을 누르면 도보, 대중교통, 차량을 모두 계산해 견줍니다. 누르지 않은 구간은 고른 이동 수단만 요청해 무료 서비스의 한도를 지킵니다.
 
-**길안내**의 전체 노선 열기는 링크만 씁니다. [네이버](https://guide.ncloud-docs.com/docs/application-maps-url-scheme-vpc)는 7곳, [구글](https://developers.google.com/maps/documentation/urls/get-started)은 11곳(휴대폰 브라우저는 5곳)까지 한 링크에 담고, 넘으면 나눕니다. 링크 하나에 이동 수단은 하나이고, 대중교통은 경유지 지원이 문서에 없어 구간마다 엽니다. 섞인 노선은 전체를 도보나 차량 하나로 바꿔 열 수도 있습니다. 컴퓨터에서는 네이버 지도 웹을 여는데, 이 주소는 네이버가 공개한 형식이 아니라 예고 없이 바뀔 수 있습니다(`src/route.ts`의 `naverWebUrl`). 지도 앱이 계산한 값은 가져올 수 없어 MAPP의 거리와 시간은 예상치로 보여 줍니다.
+**길안내**의 전체 노선 열기는 링크만 씁니다. [네이버](https://guide.ncloud-docs.com/docs/application-maps-url-scheme-vpc)는 7곳, [구글](https://developers.google.com/maps/documentation/urls/get-started)은 11곳(휴대폰 브라우저는 5곳)까지 한 링크에 담고, 넘으면 나눕니다. 링크 하나에 이동 수단은 하나이고, 대중교통은 두 앱 모두 여러 곳을 잇지 못합니다([구글 도움말](https://support.google.com/maps/answer/144339)). 그래서 길안내 화면의 **한 번에 보기**는 도보와 차량만 고를 수 있고, 대중교통은 **구간별로 보기**에서 엽니다. 컴퓨터에서는 네이버 지도 웹을 여는데, 이 주소는 네이버가 공개한 형식이 아니라 예고 없이 바뀔 수 있습니다(`src/route.ts`의 `naverWebUrl`). 지도 앱이 계산한 값은 가져올 수 없어 MAPP의 거리와 시간은 예상치로 보여 줍니다.
 
 차량 시간에는 교통 상황이 반영되지 않습니다.
 
