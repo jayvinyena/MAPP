@@ -7,6 +7,8 @@ import {
   isInKorea,
   legKey,
   naverMapUrl,
+  naverWebUrl,
+  wholeIn,
   totals,
   mapParts,
   mapProvider,
@@ -148,6 +150,27 @@ describe('whole route links', () => {
       ['google', 'walk', 1, 3],
     ]);
     expect(mapParts(route(seoul, walks(1)), true)).toEqual([]);
+  });
+
+  it('opens a mixed route whole in one mode', () => {
+    const mixed = route(seoul, ['walk', 'transit', 'car', 'walk']);
+    expect(wholeIn('car', mixed, true).map((p) => [p.mode, p.stops.length])).toEqual([['car', 4]]);
+    expect(mixed[0].mode).toBe('walk');
+  });
+
+  it('builds the address of Naver\'s website', () => {
+    const [start, end, between, mode] = naverWebUrl('walk', [seoul, gangnam, { ...tokyo, name: 'a/b:c,d' }, seoul])
+      .replace('https://map.naver.com/p/directions/', '')
+      .split('/');
+    expect(start).toBe(end);
+    const [x, y, name] = start.split(',');
+    // Seoul Station in EPSG:3857.
+    expect(Math.abs(Number(x) - 14134313.7)).toBeLessThan(1);
+    expect(Math.abs(Number(y) - 4516709.4)).toBeLessThan(1);
+    expect(decodeURIComponent(name)).toBe('서울역');
+    expect(between.split(':').map((p) => decodeURIComponent(p.split(',')[2]))).toEqual([gangnam.name, 'a b c d']);
+    expect(mode).toBe('walk');
+    expect(naverWebUrl('transit', [seoul, gangnam])).toMatch(/\/-\/transit$/);
   });
 
   it('puts the places between in order', () => {
