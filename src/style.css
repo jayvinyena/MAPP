@@ -127,7 +127,14 @@ button { cursor: pointer; border: 0; background: none; }
   color: var(--on-accent);
   background: var(--accent);
 }
-.pin { color: #fff; background: #14524a; border: 2px solid #fff; box-shadow: 0 1px 5px rgb(0 0 0 / 0.4); pointer-events: none; }
+.pin { color: #fff; background: #14524a; border: 2px solid #fff; box-shadow: 0 1px 5px rgb(0 0 0 / 0.4); padding: 0; }
+/* A finger needs more than the 28px that is drawn. */
+.pin::after { content: ''; position: absolute; inset: -8px; border-radius: 50%; }
+.tapped { display: grid; gap: 8px; padding: 2px 26px 2px 2px; font: 0.95rem/1.4 system-ui, sans-serif; color: #17211f; }
+.tapped .action.primary { color: #fff; background: #14524a; }
+.maplibregl-ctrl-geolocate:disabled { pointer-events: none; }
+@keyframes found { from { background: var(--soft); box-shadow: 0 0 0 6px var(--soft); } }
+.stop.found { border-radius: 8px; animation: found 1.6s ease-out; }
 .stop-label { flex: 1; min-width: 0; margin-left: 6px; padding: 6px 0; }
 .stop-label > * { display: block; }
 .stop-label span { font-size: 0.9rem; }
@@ -137,7 +144,7 @@ button { cursor: pointer; border: 0; background: none; }
 .qr { max-width: 320px; margin: 10px auto; padding: 4px; border-radius: 10px; background: #fff; }
 .qr svg { display: block; width: 100%; shape-rendering: crispEdges; }
 .section { margin: 12px 0 0; font-size: 1rem; }
-#ai { padding-bottom: 12px; }
+#ai { padding: 4px 0 12px; }
 .field { display: flex; gap: 8px; margin-top: 8px; }
 .field input, #ai-wish { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); font-size: 16px; }
 #ai-wish { display: block; width: 100%; margin-top: 8px; font-family: inherit; line-height: 1.45; color: inherit; resize: vertical; }
@@ -166,7 +173,12 @@ button { cursor: pointer; border: 0; background: none; }
 .choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .choices .action { padding: 0 14px; }
 .choices .action[aria-pressed='true'] { color: var(--on-accent); background: var(--accent); }
-.choices + .card { margin-top: 12px; }
+/* On phones a wrapped list of regions would push the courses off the screen. */
+@media (max-width: 799px) {
+  .one-row { flex-wrap: nowrap; overflow-x: auto; margin-right: -16px; padding-right: 16px; scrollbar-width: none; }
+  .one-row .action { flex: none; }
+}
+.maplibregl-popup-close-button { width: 32px; height: 32px; font-size: 18px; color: #17211f; }
 .leg-result { font-size: 0.95rem; font-variant-numeric: tabular-nums; }
 .leg-result small { display: block; font-size: 0.85rem; color: var(--muted); }
 .pending { color: var(--muted); }

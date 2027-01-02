@@ -25,7 +25,8 @@ export interface RouteResult {
 
 export type LegState =
   | { status: 'loading' }
-  | { status: 'error' }
+  /** `noRoute` when the server found no way, and not when it could not be reached. */
+  | { status: 'error'; noRoute: boolean }
   | { status: 'done'; route: RouteResult };
 
 export const MODE_LABEL: Record<Mode, string> = { walk: '도보', transit: '대중교통', car: '차량' };
@@ -57,6 +58,9 @@ export interface Totals {
   counted: number;
   /** Legs still loading or failed. */
   missing: number;
+  /** The missing legs that have no route, and those whose server could not be reached. */
+  noRoute: number;
+  failed: number;
 }
 
 export function totals(stops: Stop[], legs: ReadonlyMap<string, LegState>): Totals {
@@ -70,6 +74,8 @@ export function totals(stops: Stop[], legs: ReadonlyMap<string, LegState>): Tota
     },
     counted: 0,
     missing: 0,
+    noRoute: 0,
+    failed: 0,
   };
   for (let i = 0; i < stops.length - 1; i++) {
     const { mode } = stops[i];
@@ -82,6 +88,7 @@ export function totals(stops: Stop[], legs: ReadonlyMap<string, LegState>): Tota
       sum.counted++;
     } else {
       sum.missing++;
+      if (leg?.status === 'error') sum[leg.noRoute ? 'noRoute' : 'failed']++;
     }
   }
   return sum;

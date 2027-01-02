@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mergePlaces, readArticles, type Place } from '../src/search';
+import { dropRepeats, kindOf, mergePlaces, readArticles, type Place } from '../src/search';
 
 const at = (name: string, lat = 0, lng = 0): Place => ({ name, detail: '', lat, lng });
 const names = (places: Place[]) => places.map((p) => p.name);
@@ -20,6 +20,22 @@ describe('reading Wikipedia', () => {
   it('reads an empty answer and rejects an error', () => {
     expect(readArticles({ batchcomplete: true })).toEqual([]);
     expect(() => readArticles({ error: { code: 'ratelimited' } })).toThrow('ratelimited');
+  });
+});
+
+describe('telling same-named places apart', () => {
+  it('names the kind of station', () => {
+    const station = (extratags: object) => kindOf({ category: 'railway', type: 'station', extratags });
+    expect(station({ station: 'subway' })).toBe('지하철역');
+    expect(station({ station: 'train' })).toBe('기차역');
+    expect(kindOf({ category: 'shop', type: 'shoes' })).toBe('가게');
+    expect(kindOf({ category: 'man_made', type: 'tower' })).toBeUndefined();
+  });
+
+  it('joins a station mapped once per line, but keeps other kinds and branches', () => {
+    const place = (kind: string, lat: number): Place => ({ ...at('서울역', lat, 126.97), kind });
+    const found = [place('기차역', 37.5554), place('기차역', 37.5539), place('지하철역', 37.5561), place('지하철역', 37.5529), place('카페', 37.5554), place('카페', 37.5539)];
+    expect(dropRepeats(found)).toEqual([found[0], found[2], found[4], found[5]]);
   });
 });
 
@@ -64,7 +80,7 @@ describe('asking the servers', () => {
   });
 
   async function search(query = '오사카성') {
-    const result = services.searchEverywhere(query).then(names, (e: Error) => e.message);
+    const result = services.searchEverywhere(query).then((r) => (r.incomplete ? [...names(r.places), '(일부)'] : names(r.places)), (e: Error) => e.message);
     await vi.runAllTimersAsync();
     return result;
   }
@@ -96,15 +112,19 @@ describe('asking the servers', () => {
     expect(await search('시부야역')).toEqual(['시부야역']);
     wiki = () => new Response('', { status: 429, headers: { 'retry-after': '40' } });
     fetched.mockClear();
-    expect(await search('신주쿠역')).toBe('HTTP 429');
+    expect(await search('신주쿠역')).toEqual(['(일부)']);
     expect(fetched).toHaveBeenCalledTimes(2);
   });
 
   it('works with one server down, but never reports a failure as no results', async () => {
     wiki = refuse;
-    expect(await search()).toEqual(['오사카성']);
+    expect(await search()).toEqual(['오사카성', '(일부)']);
+    map = refuse;
+    wiki = () => json({});
+    expect(await search('먼 곳')).toBe('Failed to fetch');
     map = () => json([]);
-    expect(await search('없는 곳')).toBe('Failed to fetch');
+    wiki = refuse;
+    expect(await search('없는 곳')).toEqual(['(일부)']);
     wiki = () => json({});
     expect(await search('없는 곳')).toEqual([]);
   });

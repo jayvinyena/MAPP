@@ -54,13 +54,15 @@ describe('totals', () => {
       },
       counted: 3,
       missing: 0,
+      noRoute: 0,
+      failed: 0,
     });
   });
 
   it('counts loading and failed legs as missing', () => {
     const stops = [stop(seoul, 'walk'), stop(gangnam, 'car'), stop(tokyo, 'walk')];
-    const legs = new Map<string, LegState>([[legKey('walk', seoul, gangnam), { status: 'error' }]]);
-    expect(totals(stops, legs)).toMatchObject({ distance: 0, counted: 0, missing: 2 });
+    const legs = new Map<string, LegState>([[legKey('walk', seoul, gangnam), { status: 'error', noRoute: true }]]);
+    expect(totals(stops, legs)).toMatchObject({ distance: 0, counted: 0, missing: 2, noRoute: 1, failed: 0 });
   });
 
   it('compares only routes whose every leg is measured', () => {
