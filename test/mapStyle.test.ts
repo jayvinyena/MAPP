@@ -32,3 +32,12 @@ test('the original style is not changed', () => {
   quietStyle(style);
   expect(style).toEqual(before);
 });
+
+test('a dark map leaves nothing light', () => {
+  const layers = quietStyle(style, true).layers;
+  const paint = (id: string) => layers.find((l) => l.id === id)!.paint;
+  expect(paint('background')).toEqual({ 'background-color': '#1b2422' });
+  expect(paint('road_motorway')).toEqual({ 'line-color': '#34423e', 'line-width': 3 });
+  expect(paint('boundary_2')).toEqual({ 'line-color': '#465450' });
+  expect(paint('landcover_wood')).toEqual({ 'fill-color': '#21332a' });
+});

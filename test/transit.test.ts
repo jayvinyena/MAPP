@@ -75,6 +75,14 @@ describe('readTrip', () => {
     expect(readTrip(answer(1980))).toMatchObject({ duration: 1980, lines: ['2호선'] });
   });
 
+  it('marks the parts that only join stops', () => {
+    const legGeometry = { points: '_p~iF~ps|U_ulLnnqC_mqNvxq`@', precision: 5 };
+    const known = { ...ride, from: { lat: 38.5, lon: -120.2 }, to: { lat: 43.252, lon: -126.453 }, legGeometry };
+    const read = (legs: object[]) => readTrip({ itineraries: [{ duration: 1, transfers: 0, legs }] })!;
+    expect(read([known, { ...ride, mode: 'TRAM', legGeometry }]).parts!.map((p) => p.rough)).toEqual([false, true]);
+    expect(read([known])).not.toHaveProperty('parts');
+  });
+
   it('falls back to walking, and to nothing', () => {
     expect(readTrip({ itineraries: [], direct: [{ duration: 200, legs: [walk] }] })).toMatchObject({ distance: 300, lines: [] });
     expect(readTrip({ itineraries: [], direct: [] })).toBeNull();

@@ -29,6 +29,8 @@ export interface RouteResult {
   duration: number;
   /** Null when only the numbers were restored from storage. */
   path: [number, number][] | null;
+  /** The path cut where it changes between the real way and straight lines from stop to stop. Left out when all of it is real. */
+  parts?: { path: [number, number][]; rough: boolean }[];
   /** Trains and buses taken, in order. Only on transit legs, and empty when walking is the way to go. */
   lines?: string[];
 }

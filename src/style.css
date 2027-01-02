@@ -29,6 +29,7 @@
     --transit: #8fb6ff;
     --car: #c3a8f5;
   }
+  .maplibregl-ctrl-icon, .maplibregl-ctrl-attrib-button { filter: invert(1); }
   #toast { border: 1px solid var(--line); }
 }
 * { box-sizing: border-box; }
@@ -84,7 +85,11 @@ button { cursor: pointer; border: 0; background: none; }
   border-radius: 12px;
   box-shadow: 0 4px 18px rgb(0 0 0 / 0.25);
 }
-#results button { width: 100%; padding: 10px 14px; text-align: left; }
+#results button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 14px; text-align: left; }
+.result-icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: var(--accent); background: var(--tint); }
+.result-text { flex: 1; min-width: 0; }
+.result-far { flex: none; font-size: 0.85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+#results .from { padding: 8px 14px 4px; font-size: 0.8rem; }
 #results button:hover { background: var(--soft); }
 #results b, #results small { display: block; }
 #results small, #results .note { color: var(--muted); }
@@ -158,11 +163,14 @@ a.action { display: flex; align-items: center; justify-content: center; gap: 7px
   color: var(--on-accent);
   background: var(--accent);
 }
-.pin { color: #fff; background: #14524a; border: 2px solid #fff; box-shadow: 0 1px 5px rgb(0 0 0 / 0.4); padding: 0; }
+.number.last, .pin.last { background: var(--walk); }
+.pin { border: 2px solid var(--paper); box-shadow: 0 1px 5px rgb(0 0 0 / 0.4); padding: 0; }
 /* A finger needs more than the 28px that is drawn. */
 .pin::after { content: ''; position: absolute; inset: -8px; border-radius: 50%; }
-.tapped { display: grid; gap: 8px; padding: 2px 26px 2px 2px; font: 0.95rem/1.4 system-ui, sans-serif; color: #17211f; }
-.tapped .action.primary { color: #fff; background: #14524a; }
+.tapped { display: grid; gap: 8px; padding: 2px 26px 2px 2px; font: 0.95rem/1.4 system-ui, sans-serif; color: var(--ink); }
+#map .maplibregl-popup-content, #map .maplibregl-ctrl-group, #map .maplibregl-ctrl-attrib { color: var(--ink); background: var(--paper); }
+#map .maplibregl-ctrl-attrib a { color: var(--ink); }
+#map .maplibregl-popup-tip { border-top-color: var(--paper); border-bottom-color: var(--paper); }
 .maplibregl-ctrl-geolocate:disabled { pointer-events: none; }
 @keyframes found { from { background: var(--soft); box-shadow: 0 0 0 6px var(--soft); } }
 .stop.found { border-radius: 8px; animation: found 1.6s ease-out; }
@@ -264,6 +272,9 @@ a.action { display: flex; align-items: center; justify-content: center; gap: 7px
 .course-label { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .course-ends { font-size: 0.88rem; }
 .course-label small { color: var(--muted); }
+.course-time { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.course-time span { display: flex; align-items: center; gap: 4px; font-weight: 600; }
+.course-time b { font-weight: 650; }
 #start-courses { display: flex; gap: 12px; margin: 6px -16px 0; padding: 0 16px; overflow-x: auto; scrollbar-width: none; }
 .course-card { flex: none; display: flex; flex-direction: column; gap: 8px; width: 128px; padding: 0; text-align: left; }
 .course-card .shape { width: 128px; height: 104px; }
@@ -283,7 +294,7 @@ a.action { display: flex; align-items: center; justify-content: center; gap: 7px
 #tabs { display: flex; background: var(--paper); }
 #tabs button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0; font-size: 0.75rem; font-weight: 500; color: var(--muted); }
 #tabs button[aria-current] { font-weight: 700; color: var(--accent); }
-.maplibregl-popup-close-button { width: 32px; height: 32px; font-size: 18px; color: #17211f; }
+.maplibregl-popup-close-button { width: 32px; height: 32px; font-size: 18px; color: var(--ink); }
 .leg-result { flex: 1; min-width: 0; font-size: 0.9rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .leg-result b { color: var(--ink); font-weight: 650; }
 .link { display: inline-flex; align-items: center; min-height: 40px; padding: 0; font-size: 0.9rem; font-weight: 600; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
@@ -305,9 +316,11 @@ a.action { display: flex; align-items: center; justify-content: center; gap: 7px
 @media (max-width: 799px) {
   #tabs { position: relative; z-index: 2; height: calc(64px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--line); }
   #sheet { position: relative; z-index: 1; padding-bottom: 12px; margin-top: -20px; border-radius: 20px 20px 0 0; box-shadow: 0 -4px 24px rgb(22 33 30 / 0.16); scrollbar-width: none; }
-  .expanded #sheet { height: calc(100dvh - 140px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); max-height: none; }
-  #handle { position: relative; display: block; width: 100%; height: 20px; padding: 0; touch-action: none; }
-  #handle::before { content: ''; display: block; width: 36px; height: 4px; margin: auto; border-radius: 2px; background: var(--line); }
+  .sheet-low #sheet { max-height: 132px; overflow: hidden; }
+  #sheet > header { touch-action: none; }
+  .sheet-full #sheet { height: calc(100dvh - 140px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); max-height: none; }
+  #handle { position: relative; display: block; width: 100%; height: 30px; margin-bottom: -6px; padding: 0; }
+  #handle::before { content: ''; display: block; width: 36px; height: 4px; margin: -6px auto 0; border-radius: 2px; background: var(--line); }
   #map .maplibregl-ctrl-bottom-right { bottom: 20px; }
   /* Lists need no map, so they take the whole screen above the tabs. */
   .page #sheet { position: fixed; z-index: 3; inset: 0 0 calc(64px + env(safe-area-inset-bottom)); height: auto; max-height: none; margin: 0; border-radius: 0; box-shadow: none; }

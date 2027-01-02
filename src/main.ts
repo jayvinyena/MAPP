@@ -9,6 +9,7 @@ import {
   Marker,
   Popup,
   setWorkerUrl,
+  type ExpressionSpecification,
   type GeoJSONSource,
 } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
@@ -25,6 +26,7 @@ import {
   naverWebUrl,
   totals,
   mapProvider,
+  metresBetween,
   wholeIn,
   type LatLng,
   type MapPart,
@@ -60,9 +62,11 @@ import {
   tidy,
 } from './plan';
 import { COURSES, courseRoute, type Course } from './courses';
+import { COURSE_MINUTES } from './courseTimes';
 import { icon, type IconName } from './icons';
 import { MAP_STYLE, quietStyle } from './mapStyle';
 import { NoRouteError, fetchRoute, reverseName, searchEverywhere, searchPlaces } from './services';
+import { iconOf } from './search';
 import { routeShape } from './shape';
 import { compareArrival, fitsQr, hasLink, makeLink, readLink, receive } from './share';
 import {
@@ -81,7 +85,12 @@ import {
 import { encode } from 'uqr';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const LINE_COLOR: Record<Mode, string> = { walk: '#e8590c', transit: '#2563c9', car: '#7048b6' };
+const darkMode = matchMedia('(prefers-color-scheme: dark)');
+const LINE_COLORS: Record<'light' | 'dark', Record<Mode, string>> = {
+  light: { walk: '#e8590c', transit: '#2563c9', car: '#7048b6' },
+  dark: { walk: '#ff9d6b', transit: '#8fb6ff', car: '#c3a8f5' },
+};
+const lineColor = (mode: Mode) => LINE_COLORS[darkMode.matches ? 'dark' : 'light'][mode];
 const isAndroid = /Android/i.test(navigator.userAgent);
 const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
 const isPhone = isAndroid || isIOS;
@@ -121,6 +130,10 @@ let suggestTab: 'courses' | 'ai' = 'courses';
 /** What the share view is sending. */
 let outgoing: { title: string; link: string; memos: boolean } | null = null;
 const markers: Marker[] = [];
+const HEIGHTS = ['low', 'mid', 'full'] as const;
+type Height = (typeof HEIGHTS)[number];
+/** How tall the list is, on phones. */
+let height: Height = 'mid';
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -141,7 +154,7 @@ setWorkerUrl(workerUrl);
 const map = new MapView({
   container: 'map',
   style: MAP_STYLE,
-  transformStyle: (_previous, next) => quietStyle(next),
+  transformStyle: (_previous, next) => quietStyle(next, darkMode.matches),
   center: [126.978, 37.5665],
   zoom: 11,
   attributionControl: false,
@@ -172,6 +185,9 @@ map.getContainer().querySelector('.maplibregl-ctrl-geolocate')!.parentElement!.a
   if ((e.currentTarget as HTMLElement).querySelector(':disabled')) toast(LOCATION_DENIED);
 });
 
+/** The legs beside the chosen one step back. */
+const OPACITY: ExpressionSpecification = ['case', ['get', 'faded'], 0.3, 1];
+
 /** Whether the map has come through. Until then there is only a blank. */
 let mapLoaded = false;
 let mapTries = 0;
@@ -182,7 +198,7 @@ async function loadMap() {
   try {
     const response = await fetch(MAP_STYLE);
     if (!response.ok) throw new Error(response.statusText);
-    map.setStyle(quietStyle(await response.json()), { diff: false, transformStyle: undefined });
+    map.setStyle(quietStyle(await response.json(), darkMode.matches), { diff: false, transformStyle: undefined });
   } catch {
     mapFailed();
   }
@@ -203,6 +219,7 @@ map.on('sourcedata', (e) => {
   $('map-problem').hidden = true;
 });
 $('map-retry').addEventListener('click', loadMap);
+darkMode.addEventListener('change', loadMap);
 window.addEventListener('online', () => {
   if (!mapLoaded) loadMap();
 });
@@ -222,7 +239,7 @@ map.on('style.load', () => {
     source: 'legs',
     filter: ['==', ['get', 'dashed'], false],
     layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': '#ffffff', 'line-width': 8 },
+    paint: { 'line-color': darkMode.matches ? '#1b2422' : '#ffffff', 'line-width': 8, 'line-opacity': OPACITY },
   });
   map.addLayer({
     id: 'legs-solid',
@@ -230,14 +247,14 @@ map.on('style.load', () => {
     source: 'legs',
     filter: ['==', ['get', 'dashed'], false],
     layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': ['get', 'color'], 'line-width': 5 },
+    paint: { 'line-color': ['get', 'color'], 'line-width': 5, 'line-opacity': OPACITY },
   });
   map.addLayer({
     id: 'legs-dashed',
     type: 'line',
     source: 'legs',
     filter: ['==', ['get', 'dashed'], true],
-    paint: { 'line-color': ['get', 'color'], 'line-width': 3, 'line-dasharray': [2, 2] },
+    paint: { 'line-color': ['get', 'color'], 'line-width': 4, 'line-dasharray': [1.5, 1], 'line-opacity': OPACITY },
   });
 });
 
@@ -280,6 +297,7 @@ function showStop(index: number) {
   popup?.remove();
   const rows = document.querySelectorAll<HTMLElement>(preview ? '#routes .stop' : '#stops .stop');
   const row = rows[index];
+  if (height === 'low') setHeight('mid');
   if (!row || (!preview && view !== 'route')) return toast(shownStops()[index].name);
   row.scrollIntoView({ block: 'center', behavior: 'smooth' });
   row.classList.remove('found');
@@ -287,7 +305,7 @@ function showStop(index: number) {
   row.classList.add('found');
 }
 
-/** Legs without a measured route are drawn as a dashed straight line. */
+/** Legs without a measured route, and rides whose way is not known, are drawn as dashed straight lines. */
 function lineData(): FeatureCollection {
   const shown = preview && !preview.joined ? [] : shownStops();
   return {
@@ -296,26 +314,23 @@ function lineData(): FeatureCollection {
       if (!isLeg(shown, i)) return [];
       const to = shown[i + 1];
       const leg = legs.get(legKey(from.mode, from, to));
-      const path = leg?.status === 'done' ? leg.route.path : null;
-      return [{
-        type: 'Feature',
-        properties: { color: LINE_COLOR[from.mode], dashed: !path },
-        geometry: {
-          type: 'LineString',
-          coordinates: path ?? [
-            [from.lng, from.lat],
-            [to.lng, to.lat],
-          ],
-        },
-      }];
+      const route = leg?.status === 'done' && leg.route.path ? leg.route : null;
+      const parts = route
+        ? route.parts ?? [{ path: route.path!, rough: false }]
+        : [{ path: [[from.lng, from.lat], [to.lng, to.lat]], rough: true }];
+      const faded = !preview && !!openLeg && openLeg !== from.id;
+      return parts.map(({ path, rough }) => ({
+        type: 'Feature' as const,
+        properties: { color: lineColor(from.mode), dashed: rough, faded },
+        geometry: { type: 'LineString' as const, coordinates: path },
+      }));
     }),
   };
 }
 
 let unfitted = false;
 
-function fitStops() {
-  const shown = shownStops();
+function fitStops(shown = shownStops()) {
   if (shown.length === 1) map.easeTo({ center: [shown[0].lng, shown[0].lat], zoom: 14 });
   if (shown.length < 2) return;
   map.resize(); // The sheet may have just grown and shrunk the map.
@@ -420,6 +435,7 @@ function showView(next: View) {
   popup?.remove();
   cancelAsk();
   clearHash();
+  if (height === 'low' && next !== 'route') setHeight('mid');
   view = next;
   preview = null;
   openLeg = null;
@@ -653,6 +669,11 @@ function finePrint(stops: Stop[]): HTMLElement[] {
   const lines: HTMLElement[] = [el('p', 'note', '거리와 시간은 예상치입니다. 실제 값은 지도 앱에서 확인하세요.')];
   if (uses('car')) lines.push(el('p', 'note', '차량 시간에는 교통 상황이 반영되지 않습니다.'));
   if (uses('transit')) lines.push(transitNote());
+  const isRough = (s: Stop, i: number) => {
+    const leg = isLeg(stops, i) && legs.get(legKey(s.mode, s, stops[i + 1]));
+    return leg && leg.status === 'done' && leg.route.parts;
+  };
+  if (stops.some(isRough)) lines.push(el('p', 'note', '지도의 점선은 실제 길이 아니라 정류장 사이를 곧게 이은 선입니다.'));
   return lines;
 }
 
@@ -840,6 +861,20 @@ function previewCourse(course: Course) {
   showPreview({ title: course.name, route, joined: true, details: () => courseDetails(course, route) });
 }
 
+/** How long the travelling takes, worked out beforehand so that the list asks the servers nothing. */
+function courseTime(course: Course, isCard: boolean): HTMLElement {
+  const { walk, transit } = COURSE_MINUTES[course.id];
+  const total = `약 ${formatDuration((walk + transit) * 60)}`;
+  const line = el('span', 'course-time');
+  if (isCard) line.append(el('b', '', `이동 ${total}`));
+  else {
+    const walked = el('span', 'walk', `도보 ${transit ? formatDuration(walk * 60) : total}`);
+    walked.prepend(icon('walk', 14));
+    line.append(...(transit ? [el('b', '', total)] : []), walked);
+  }
+  return line;
+}
+
 /** A course as one button with a drawing of its route. */
 function courseButton(course: Course, isCard: boolean): HTMLButtonElement {
   const button = el('button', isCard ? 'course-card' : 'course');
@@ -855,6 +890,7 @@ function courseButton(course: Course, isCard: boolean): HTMLButtonElement {
     el('b', '', course.name),
     ...(isCard ? [] : [el('span', 'course-ends', `${course.stops[0].name} → ${course.stops.at(-1)!.name}`)]),
     el('small', '', `${course.region} · ${course.stops.length}곳${isCard ? '' : ` · ${course.publisher}`}`),
+    courseTime(course, isCard),
   );
   button.append(routeShape(course.stops), label);
   return button;
@@ -909,7 +945,7 @@ function previewStops(route: Route, extra: (i: number) => HTMLElement[] = () => 
       ...(stop.memo ? [el('span', 'memo', stop.memo)] : []),
       ...extra(i),
     );
-    item.append(el('span', 'number', String(i + 1)), label);
+    item.append(el('span', isEnd(route.stops, i) ? 'number last' : 'number', String(i + 1)), label);
     list.append(item);
     if (!isLeg(route.stops, i)) return;
     const next = route.stops[i + 1];
@@ -995,7 +1031,7 @@ function renderStops() {
       render();
       if (!open) $('stops').querySelector('.stop-detail')?.closest('li')?.scrollIntoView({ block: 'start' });
     });
-    row.append(el('span', 'number', String(i + 1)), name);
+    row.append(el('span', isEnd(shown, i) ? 'number last' : 'number', String(i + 1)), name);
     if (editing) {
       row.append(removeButton(stop));
       if (shown.length > 1) row.append(dragButton(stop, i, item));
@@ -1309,6 +1345,7 @@ function renderLeg(from: Stop, to: Stop): HTMLElement {
     openLeg = open ? null : from.id;
     openStop = null;
     update();
+    if (!open) fitStops([from, to]);
     // At once, as a smooth scroll ends when the times arrive and the list is rebuilt.
     if (!open) document.querySelector('.leg-options')?.closest('.leg')?.scrollIntoView({ block: 'nearest' });
   });
@@ -1504,10 +1541,14 @@ function mapLink({ provider, mode, stops }: Omit<MapPart, 'start'>, label: strin
   return link;
 }
 
+/** Whether the route, or a day of it, ends here. */
+const isEnd = (stops: readonly Stop[], i: number) => i > 0 && isLeg(stops, i - 1) && !isLeg(stops, i);
+
 function renderMarkers() {
   while (markers.length) markers.pop()!.remove();
   shownStops().forEach((stop, i) => {
-    const pin = el('button', 'pin', String(i + 1));
+    const isLast = (!preview || preview.joined) && isEnd(shownStops(), i);
+    const pin = el('button', isLast ? 'pin last' : 'pin', String(i + 1));
     pin.type = 'button';
     pin.addEventListener('click', (e) => {
       e.stopPropagation(); // Otherwise the map takes it as a tap on the ground.
@@ -1561,12 +1602,19 @@ $<HTMLFormElement>('search').addEventListener('submit', async (e) => {
         el('li', 'note', incomplete ? `${hint} 위키백과가 응답하지 않아 일부 장소가 빠졌을 수 있습니다.` : hint),
       ]);
     }
-    showResults(
-      places.map((place) => {
+    const last = dayStops().at(-1);
+    showResults([
+      ...(last ? [el('li', 'note from', `거리는 ${last.name}에서 잰 직선거리입니다.`)] : []),
+      ...places.map((place) => {
         const item = el('li');
         const button = el('button');
         button.type = 'button';
-        button.append(el('b', '', place.name), el('small', '', [place.kind, place.detail].filter(Boolean).join(' · ')));
+        const mark = el('span', 'result-icon');
+        mark.append(icon(iconOf(place.kind), 18));
+        const label = el('span', 'result-text');
+        label.append(el('b', '', place.name), el('small', '', [place.kind, place.detail].filter(Boolean).join(' · ')));
+        button.append(mark, label);
+        if (last) button.append(el('span', 'result-far', formatDistance(metresBetween(last, place))));
         button.addEventListener('click', () => {
           addStop(place);
           input.value = '';
@@ -1577,7 +1625,7 @@ $<HTMLFormElement>('search').addEventListener('submit', async (e) => {
         item.append(button);
         return item;
       }),
-    );
+    ]);
   } catch {
     if (id === searchId) showResults([el('li', 'note', '검색하지 못했습니다. 잠시 후 다시 시도해 주세요.')]);
   }
@@ -1960,31 +2008,59 @@ $('install-close').addEventListener('click', hideInstall);
 // ---- Sheet height, on phones ----
 
 const handle = $('handle');
+const HEIGHT_LABEL: Record<Height, string> = { low: '낮게', mid: '중간', full: '크게' };
 
-function expand(on: boolean) {
-  if (document.body.classList.contains('expanded') === on) return;
-  document.body.classList.toggle('expanded', on);
-  handle.setAttribute('aria-expanded', String(on));
-  if (!on && unfitted) fitStops();
+function setHeight(next: Height) {
+  if (height === next) return;
+  height = next;
+  for (const h of HEIGHTS) document.body.classList.toggle(`sheet-${h}`, h === next);
+  handle.setAttribute('aria-label', `목록 높이: ${HEIGHT_LABEL[next]}`);
+  if (next === 'low') $('sheet').scrollTop = 0;
+  if (next !== 'full' && unfitted) fitStops();
+}
+
+const expand = (on: boolean) => setHeight(on ? 'full' : 'mid');
+
+/** Raises or lowers the list by some steps. */
+function stepHeight(by: number) {
+  setHeight(HEIGHTS[Math.min(2, Math.max(0, HEIGHTS.indexOf(height) + by))]);
 }
 
 {
-  let from = 0;
+  const SWIPE = 20;
+  const header = $('sheet').querySelector('header')!;
+  let from: number | null = null;
   let swiped = false;
-  handle.addEventListener('pointerdown', (e) => {
+  header.addEventListener('pointerdown', (e) => {
     from = e.clientY;
     swiped = false;
-    handle.setPointerCapture(e.pointerId);
   });
-  handle.addEventListener('pointerup', (e) => {
-    const by = e.clientY - from;
-    swiped = Math.abs(by) > 20;
-    if (swiped) expand(by < 0);
+  // A quick swipe leaves the header before its first move.
+  addEventListener('pointermove', (e) => {
+    if (from === null || swiped || Math.abs(e.clientY - from) < SWIPE) return;
+    swiped = true;
+    // A mouse has put the cursor in the name by now, and would go on selecting it.
+    if (header.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+    getSelection()?.removeAllRanges();
   });
-  handle.addEventListener('click', () => {
+  addEventListener('pointerup', (e) => {
+    if (from !== null && swiped) {
+      const by = from - e.clientY;
+      stepHeight(Math.sign(by) * (Math.abs(by) > innerHeight * 0.4 ? 2 : 1));
+    }
+    from = null;
+  });
+  addEventListener('pointercancel', () => (from = null));
+  header.addEventListener('click', (e) => {
     // A mouse also sends a click at the end of a swipe.
-    if (!swiped) expand(!document.body.classList.contains('expanded'));
+    if (swiped) e.stopPropagation();
     swiped = false;
+  }, true);
+  handle.addEventListener('click', () => setHeight(height === 'mid' ? 'full' : 'mid'));
+  handle.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    stepHeight(e.key === 'ArrowUp' ? 1 : -1);
   });
 }
 
