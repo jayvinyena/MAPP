@@ -51,6 +51,13 @@ describe('saving and loading', () => {
     },
   );
 
+  it('measures transit again when it was saved by an older version', () => {
+    const b = book();
+    const [x, y] = b.routes[0].stops;
+    const text = JSON.stringify({ ...b, legs: { [legKey('walk', x, y)]: [10, 5], [legKey('transit', x, y)]: [220_000, 13_620, ['8894360번']] } });
+    expect([...parse(text).legs.keys()]).toEqual([legKey('walk', x, y)]);
+  });
+
   it('skips broken stops and repairs unknown modes', () => {
     const text = JSON.stringify({
       routes: [{ id: 'a', name: 'A', stops: [{ name: 'x', lat: 'no', lng: 1 }, { id: 's', name: 's', lat: 1, lng: 2, mode: 'boat' }] }],
