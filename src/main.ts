@@ -45,6 +45,7 @@ import { COURSES, courseRoute, type Course } from './courses';
 import { icon, type IconName } from './icons';
 import { MAP_STYLE, quietStyle } from './mapStyle';
 import { NoRouteError, fetchRoute, reverseName, searchEverywhere, searchPlaces } from './services';
+import { routeShape } from './shape';
 import { compareArrival, fitsQr, hasLink, makeLink, readLink, receive } from './share';
 import {
   STORAGE_KEY,
@@ -81,6 +82,8 @@ interface Preview {
   details: () => HTMLElement[];
   /** True for routes that came in a link. They were not opened from the 추천 list. */
   received?: boolean;
+  /** True for what the AI suggested, which goes back to its form. */
+  fromAi?: boolean;
 }
 let preview: Preview | null = null;
 /** The stop whose way to the next one is being chosen. */
@@ -257,7 +260,10 @@ function fitStops() {
   const bounds = new LngLatBounds();
   for (const s of shown) bounds.extend([s.lng, s.lat]);
   // Keeps pins clear of the search box and the credits under it.
-  const top = attribution.getBoundingClientRect().bottom - map.getContainer().getBoundingClientRect().top + 24;
+  const box = map.getContainer().getBoundingClientRect();
+  const credits = attribution.getBoundingClientRect();
+  const clear = credits.top < box.top + box.height / 2 ? credits : $('search').getBoundingClientRect();
+  const top = Math.max(0, clear.bottom - box.top) + 24;
   map.fitBounds(bounds, { padding: { top, bottom: 60, left: 40, right: 40 }, maxZoom: 15, duration: 600 });
 }
 
@@ -290,12 +296,13 @@ function shownRoute(): Route {
   return preview?.route ?? currentRoute();
 }
 
-// ---- Back button: lists are one step into the history, previews opened from a list two ----
+// ---- Back button: lists are one step into the history, what opens from them two, and an AI suggestion three ----
 
 let depth: number = history.state?.depth ?? 0;
 
 function syncHistory() {
-  const wanted = preview ? (preview.received ? 1 : 2) : view === 'route' ? 0 : 1;
+  const inAi = view === 'courses' && suggestTab === 'ai';
+  const wanted = preview ? (preview.received ? 1 : preview.fromAi ? 3 : 2) : view === 'route' ? 0 : inAi ? 2 : 1;
   if (wanted < depth) {
     history.go(wanted - depth);
   } else if (wanted > depth) {
@@ -313,7 +320,12 @@ window.addEventListener('popstate', (e) => {
   const goingUp = now < depth;
   depth = now;
   if (hasLink(location.hash) && !e.state) return; // A link was just opened here. The hashchange event handles it.
-  showView(goingUp && now === 1 ? 'courses' : 'route');
+  if (goingUp && now) {
+    suggestTab = now === 2 ? 'ai' : 'courses';
+    showView('courses');
+  } else {
+    showView('route');
+  }
 });
 
 function showView(next: View) {
@@ -324,6 +336,7 @@ function showView(next: View) {
   preview = null;
   openLeg = null;
   editing = false;
+  menuFor = null;
   syncHistory();
   update();
   $('sheet').scrollTop = 0;
@@ -429,7 +442,8 @@ function loadLeg(from: Stop, to: Stop, shape: boolean) {
 
 // ---- Rendering ----
 
-const VIEW_TITLE: Record<View, string> = { route: '', compare: '노선 비교', courses: '추천', share: '다른 기기로 보내기', directions: '지도 앱으로 길안내' };
+const TABS = ['route', 'courses', 'compare'] as const;
+const VIEW_TITLE: Record<View, string> = { route: '', compare: '내 노선', courses: '추천 코스', share: '다른 기기로 보내기', directions: '지도 앱으로 길안내' };
 
 function render() {
   const name = $<HTMLInputElement>('route-name');
@@ -437,16 +451,24 @@ function render() {
   name.hidden = view !== 'route';
   $('list-title').hidden = view === 'route';
   $('list-title').textContent = preview ? preview.title : VIEW_TITLE[view];
-  $('open-courses').hidden = view !== 'route';
-  const inList = !!preview && !preview.received;
-  $('toggle').textContent = inList ? '목록' : view === 'route' ? `비교 (${book.routes.length})` : '닫기';
-  $('toggle').setAttribute('aria-label', inList ? '추천 목록으로' : view === 'route' ? `노선 비교, ${book.routes.length}개` : '닫기');
+  const inAi = view === 'courses' && !preview && suggestTab === 'ai';
+  if (inAi) $('list-title').textContent = 'AI에게 제안받기';
+  const inList = inAi || (!!preview && !preview.received);
+  const isPage = !preview && !inAi && (view === 'courses' || view === 'compare');
+  document.body.classList.toggle('page', isPage || inAi);
+  $('toggle').hidden = view === 'route' || isPage;
+  $('toggle').textContent = inList ? '목록' : '닫기';
+  if (inList) $('toggle').setAttribute('aria-label', '추천 목록으로');
+  else $('toggle').removeAttribute('aria-label');
+  const tab = view === 'courses' && !preview?.received ? 'courses' : view === 'compare' ? 'compare' : 'route';
+  for (const id of TABS) {
+    if (id === tab) $(`tab-${id}`).setAttribute('aria-current', 'page');
+    else $(`tab-${id}`).removeAttribute('aria-current');
+  }
+  rebuild($('bar-extra'), isPage ? [view === 'courses' ? countryChoice() : newRouteButton()] : []);
   $('summary').hidden = preview ? !preview.joined : view !== 'route';
-  const suggesting = view === 'courses' && !preview;
-  $('suggest-tabs').hidden = !suggesting;
-  for (const tab of ['courses', 'ai']) $(`tab-${tab}`).setAttribute('aria-pressed', String(tab === suggestTab));
-  $('ai').hidden = !suggesting || suggestTab !== 'ai';
-  $('start-course').hidden = view !== 'route' || !!stops.length;
+  $('ai').hidden = !inAi;
+  $('start').hidden = view !== 'route' || !!stops.length;
   $('ai-places').hidden = !stops.length;
   $('stops').hidden = view !== 'route';
   renderInstall();
@@ -454,7 +476,7 @@ function render() {
   $('edit').textContent = editing ? '완료' : '편집';
   $('edit').setAttribute('aria-pressed', String(editing));
   $('fine-print').hidden = view !== 'route';
-  $('routes').hidden = view === 'route' || (suggesting && suggestTab === 'ai');
+  $('routes').hidden = view === 'route' || inAi;
   if (preview) {
     renderSummary(preview.route.stops);
     rebuild($('routes'), [...preview.details(), ...(preview.joined ? finePrint(preview.route.stops) : [])]);
@@ -487,8 +509,8 @@ function renderSummary(stops: Stop[]) {
   const box = $('summary');
   if (stops.length < 2) {
     box.replaceChildren(
-      el('p', 'total', stops.length ? '다음 목적지를 추가하세요' : '첫 목적지를 추가하세요'),
-      el('p', 'note', '위에서 장소를 검색하거나 지도에서 원하는 곳을 누르세요.'),
+      el('p', 'total', stops.length ? '다음 목적지를 추가하세요' : '어디로 떠나세요?'),
+      el('p', 'note', '장소를 검색하거나 지도에서 원하는 곳을 누르세요.'),
     );
     return;
   }
@@ -504,18 +526,14 @@ function renderSummary(stops: Stop[]) {
     head.append(go);
   }
   const used = MODES.filter((mode) => t.byMode[mode].duration);
-  const split = el('div', 'split');
   const legend = el('div', 'legend');
   for (const mode of used) {
-    const part = el('i', mode);
-    part.style.flexGrow = String(t.byMode[mode].duration);
-    split.append(part);
     const label = el('span', mode, `${MODE_LABEL[mode]} ${formatDuration(t.byMode[mode].duration)}`);
     label.prepend(icon(mode, 15));
     legend.append(label);
   }
   const notes = t.counted ? missingNotes(t) : [];
-  rebuild(box, [head, ...(used.length ? [split, legend] : []), ...(notes.length ? [el('p', 'note', notes.join(' · '))] : [])]);
+  rebuild(box, [head, ...(used.length ? [splitBar(t), legend] : []), ...(notes.length ? [el('p', 'note', notes.join(' · '))] : [])]);
 }
 
 /** What the numbers rest on. It sits under the list, as it matters less than the route. */
@@ -563,55 +581,99 @@ function rebuild(box: HTMLElement, children: HTMLElement[]) {
   if (focused) box.querySelector<HTMLElement>(`[data-key="${focused}"]`)?.focus({ preventScroll: true });
 }
 
-function renderRoutes() {
-  const base = totals(stops, legs);
-  const cards = book.routes.map((route) => {
-    const isOpen = route.id === book.currentId;
-    const t = totals(route.stops, legs);
-    const card = el('article', isOpen ? 'card open' : 'card');
-    const title = el('h2', '', route.name);
-    if (isOpen) title.append(el('span', 'badge', '열려 있음'));
-    card.append(title);
-    if (route.stops.length < 2) {
-      card.append(el('p', 'note', route.stops.length ? '목적지 1곳' : '목적지 없음'));
-    } else {
-      card.append(renderTotal(t));
-      const gap = isOpen ? null : difference(t, base);
-      if (gap) card.append(el('p', 'gap', `열린 노선보다 ${describeGap(gap)}`));
-      const parts = (['walk', 'transit', 'car'] as const)
-        .filter((m) => t.byMode[m].distance)
-        .map((m) => `${MODE_LABEL[m]} ${formatDistance(t.byMode[m].distance)}, ${formatDuration(t.byMode[m].duration)}`);
-      if (t.counted) parts.push(...missingNotes(t));
-      if (parts.length) card.append(el('p', 'note', parts.join(' · ')));
-      card.append(el('p', 'via', route.stops.map((s) => s.name).join(' → ')));
-    }
-    const actions = el('div', 'actions');
-    const open = actionButton('열기', `open-${route.id}`, () => openRoute(route.id));
-    open.classList.add('primary');
-    const copy = actionButton('복제', `copy-${route.id}`, () => {
-      const made = copyRoute(route);
-      book.routes.splice(book.routes.indexOf(route) + 1, 0, made);
-      openRoute(made.id);
-    });
-    const remove = actionButton('삭제', `delete-${route.id}`, () => deleteRoute(route));
-    const send = actionButton('보내기', `send-${route.id}`, () => openShare([route]));
-    send.disabled = !route.stops.length;
-    for (const b of [open, send, copy, remove]) b.setAttribute('aria-label', `${route.name} ${b.textContent}`);
-    actions.append(open, send, copy, remove);
-    card.append(actions);
-    return card;
-  });
-  const add = actionButton('새 노선 만들기', 'new-route', () => {
+/** The route whose actions are showing. */
+let menuFor: string | null = null;
+
+function newRouteButton(): HTMLButtonElement {
+  const button = actionButton('새 노선', 'new-route', () => {
     const blank = book.routes.find((r) => !r.stops.length);
     if (!blank) book.routes.push(emptyRoute(book.routes));
     openRoute((blank ?? book.routes.at(-1)!).id);
   });
-  add.classList.add('wide');
+  button.classList.add('primary', 'with-icon');
+  button.prepend(icon('plus', 18));
+  return button;
+}
+
+function renderRoutes() {
+  const all = new Map(book.routes.map((route) => [route, totals(route.stops, legs)]));
+  const complete = [...all.values()].filter((t) => t.counted && !t.missing);
+  const fastest = complete.length > 1 ? Math.min(...complete.map((t) => t.duration)) : null;
+  const longest = Math.max(...[...all.values()].map((t) => t.duration));
+  const cards = book.routes.map((route) => routeCard(route, all.get(route)!, longest, fastest));
   const filled = book.routes.filter((r) => r.stops.length);
   const sendAll = actionButton(`노선 ${filled.length}개 모두 보내기`, 'send-all', () => openShare(filled));
   sendAll.classList.add('wide');
   sendAll.hidden = filled.length < 2;
-  rebuild($('routes'), [...cards, add, sendAll, pasteForm]);
+  rebuild($('routes'), [...cards, sendAll, pasteForm]);
+}
+
+function routeCard(route: Route, t: Totals, longest: number, fastest: number | null): HTMLElement {
+  const isOpen = route.id === book.currentId;
+  const card = el('article', 'route-card');
+  const open = el('button', 'route-open');
+  open.type = 'button';
+  open.dataset.key = `open-${route.id}`;
+  open.addEventListener('click', () => openRoute(route.id));
+  const title = el('span', 'route-title');
+  title.append(el('b', '', route.name));
+  if (isOpen) title.append(el('span', 'badge', '보는 중'));
+  if (t.duration === fastest && !t.missing) title.append(el('span', 'badge', '가장 빠름'));
+  open.append(title);
+  if (route.stops.length < 2) {
+    open.append(el('span', 'note', route.stops.length ? '목적지 1곳' : '목적지 없음'));
+  } else {
+    const total = renderTotal(t);
+    if (t.counted) {
+      total.append(` · ${route.stops.length}곳`);
+      const bar = splitBar(t);
+      bar.style.width = `${(t.duration / longest) * 100}%`;
+      open.append(total, bar);
+    } else {
+      open.append(total);
+    }
+    const gap = isOpen ? null : difference(t, totals(stops, legs));
+    const parts = MODES.filter((m) => t.byMode[m].distance).map((m) => `${MODE_LABEL[m]} ${formatDuration(t.byMode[m].duration)}`);
+    if (t.counted) parts.push(...missingNotes(t));
+    if (parts.length) open.append(el('span', 'note', parts.join(' · ')));
+    if (gap) open.append(el('span', 'gap', `보는 노선보다 ${describeGap(gap)}`));
+    open.append(el('span', 'via', `${route.stops[0].name} → ${route.stops.at(-1)!.name}`));
+  }
+  const more = iconButton('more', `${route.name} 더보기`, `more-${route.id}`);
+  const showing = menuFor === route.id;
+  more.setAttribute('aria-expanded', String(showing));
+  more.addEventListener('click', () => {
+    menuFor = showing ? null : route.id;
+    render();
+  });
+  card.append(open, more);
+  if (!showing) return card;
+
+  const copy = actionButton('복제', `copy-${route.id}`, () => {
+    const made = copyRoute(route);
+    book.routes.splice(book.routes.indexOf(route) + 1, 0, made);
+    openRoute(made.id);
+  });
+  const remove = actionButton('삭제', `delete-${route.id}`, () => deleteRoute(route));
+  const send = actionButton('보내기', `send-${route.id}`, () => openShare([route]));
+  send.disabled = !route.stops.length;
+  const actions = el('div', 'actions');
+  for (const b of [send, copy, remove]) b.setAttribute('aria-label', `${route.name} ${b.textContent}`);
+  actions.append(send, copy, remove);
+  card.append(actions);
+  return card;
+}
+
+/** How the time divides over the ways of travelling. */
+function splitBar(t: Totals): HTMLElement {
+  const split = el('div', 'split');
+  for (const mode of MODES) {
+    if (!t.byMode[mode].duration) continue;
+    const part = el('i', mode);
+    part.style.flexGrow = String(t.byMode[mode].duration);
+    split.append(part);
+  }
+  return split;
 }
 
 function sourceNote(course: Course): HTMLElement {
@@ -640,48 +702,80 @@ function choices(label: string, options: string[], current: string, onPick: (opt
   return row;
 }
 
-function courseFilters(): HTMLElement[] {
+function countryChoice(): HTMLElement {
+  const row = choices('나라', ['한국', '일본'], courseFilter.country, (picked) => {
+    courseFilter = { country: picked as Course['country'], region: '' };
+    update();
+    $('routes').querySelector('.regions')!.scrollLeft = 0;
+  });
+  row.classList.add('segmented');
+  return row;
+}
+
+function regionChoice(): HTMLElement {
   const { country, region } = courseFilter;
   const regions = [...new Set(COURSES.filter((c) => c.country === country).map((c) => c.region))];
   const all = '전체';
-  return [
-    choices('나라', ['한국', '일본'], country, (picked) => {
-      courseFilter = { country: picked as Course['country'], region: '' };
-      $('routes').querySelector('.one-row')!.scrollLeft = 0;
-      update();
-    }),
-    choices('지역', [all, ...regions], region || all, (picked) => {
-      courseFilter = { country, region: picked === all ? '' : picked };
-      update();
-    }),
-  ];
+  const row = choices('지역', [all, ...regions], region || all, (picked) => {
+    courseFilter = { country, region: picked === all ? '' : picked };
+    update();
+  });
+  row.classList.add('regions');
+  return row;
+}
+
+function previewCourse(course: Course) {
+  const route = courseRoute(course);
+  showPreview({ title: course.name, route, joined: true, details: () => courseDetails(course, route) });
+}
+
+/** A course as one button with a drawing of its route. */
+function courseButton(course: Course, isCard: boolean): HTMLButtonElement {
+  const button = el('button', isCard ? 'course-card' : 'course');
+  button.type = 'button';
+  button.dataset.key = `course-${course.id}`;
+  button.addEventListener('click', () => {
+    view = 'courses';
+    suggestTab = 'courses';
+    previewCourse(course);
+  });
+  const label = el('span', 'course-label');
+  label.append(
+    el('b', '', course.name),
+    ...(isCard ? [] : [el('span', 'course-ends', `${course.stops[0].name} → ${course.stops.at(-1)!.name}`)]),
+    el('small', '', `${course.region} · ${course.stops.length}곳${isCard ? '' : ` · ${course.publisher}`}`),
+  );
+  button.append(routeShape(course.stops), label);
+  return button;
 }
 
 function renderCourses() {
-  const intro = el('p', 'note', '관광청과 지자체가 공개한 코스입니다. 장소 위치와 도보 경로를 확인한 것만 담았습니다.');
+  const ask = el('button', 'ask-ai');
+  ask.type = 'button';
+  ask.dataset.key = 'ask-ai';
+  const label = el('span');
+  label.append(el('b', '', '원하는 여행을 적어 제안받기'), el('small', '', 'AI가 장소와 순서를 짜 줍니다'));
+  ask.append(icon('sparkles', 22), label, icon('right', 18));
+  ask.addEventListener('click', () => {
+    suggestTab = 'ai';
+    showView('courses');
+  });
   const shown = COURSES.filter(
     (c) => c.country === courseFilter.country && (!courseFilter.region || c.region === courseFilter.region),
   );
-  const cards = shown.map((course) => {
-    const card = el('article', 'card');
-    const title = el('h2', '', course.name);
-    title.append(el('span', 'badge', course.region));
-    const actions = el('div', 'actions');
-    const open = actionButton('지도에서 보기', `course-${course.id}`, () => {
-      const route = courseRoute(course);
-      showPreview({ title: course.name, route, joined: true, details: () => courseDetails(course, route) });
-    });
-    open.classList.add('primary');
-    open.setAttribute('aria-label', `${course.name} 지도에서 보기`);
-    actions.append(open);
-    card.append(title, el('p', 'via', course.stops.map((s) => s.name).join(' → ')), sourceNote(course), actions);
-    return card;
-  });
-  const [countries, regions] = courseFilters();
-  regions.classList.add('one-row');
+  const regions = regionChoice();
   // Every render builds the row anew, so carry over how far it was scrolled.
-  const scrolled = $('routes').querySelector('.one-row')?.scrollLeft ?? 0;
-  rebuild($('routes'), [countries, regions, intro, ...cards]);
+  const scrolled = $('routes').querySelector('.regions')?.scrollLeft ?? 0;
+  rebuild($('routes'), [
+    ask,
+    regions,
+    ...shown.map((course) => {
+      const row = courseButton(course, false);
+      row.append(icon('right', 18));
+      return row;
+    }),
+    el('p', 'note', '관광청과 지자체가 공개한 코스입니다. 장소 위치와 도보 경로를 확인한 것만 담았습니다.'),
+  ]);
   regions.scrollLeft = scrolled;
 }
 
@@ -722,7 +816,7 @@ function courseDetails(course: Course, route: Route): HTMLElement[] {
   if (course.skipped) notes.push(el('p', 'note', course.skipped));
   if (!course.walkStated) notes.push(el('p', 'note', '출처에 도보나 대중교통 안내가 없어 거리를 보고 정했습니다. 저장한 뒤 바꿀 수 있습니다.'));
   notes.push(el('p', 'note', '운영 시간과 휴무는 출처에서 확인해 주세요.'));
-  return [saveButton(route), ...notes, previewStops(route)];
+  return [saveButton(route), previewStops(route), ...notes];
 }
 
 function describeGap({ distance, duration }: { distance: number; duration: number }): string {
@@ -1173,8 +1267,8 @@ async function ask(kind: SuggestKind) {
     const extra = (i: number) => [el('span', '', found[i].place.reason), el('small', '', found[i].address)];
     showPreview(
       kind === 'route'
-        ? { title: route.name, route, joined: true, details: () => [saveButton(route), ...notes, previewStops(route, extra)] }
-        : { title: '추가할 만한 장소', route, joined: false, details: () => [...notes, placeList(route, extra)] },
+        ? { title: route.name, route, joined: true, fromAi: true, details: () => [saveButton(route), ...notes, previewStops(route, extra)] }
+        : { title: '추가할 만한 장소', route, joined: false, fromAi: true, details: () => [...notes, placeList(route, extra)] },
     );
   } catch (e) {
     if (run.signal.aborted) return; // cancelAsk already reset the form.
@@ -1375,7 +1469,7 @@ function receivedDetails(routes: Route[], text: string): HTMLElement[] {
   }
   // Messenger windows and iOS home screen apps each keep their own storage.
   parts.push(
-    el('p', 'note', '저장하면 지금 이 화면을 연 브라우저에만 남습니다. 메신저 안의 창이거나 홈 화면 앱을 쓰신다면, 링크를 복사해 평소 쓰는 곳의 "비교" 화면에 붙여넣으세요.'),
+    el('p', 'note', '저장하면 지금 이 화면을 연 브라우저에만 남습니다. 메신저 안의 창이거나 홈 화면 앱을 쓰신다면, 링크를 복사해 평소 쓰는 곳의 "내 노선" 화면에 붙여넣으세요.'),
     actionButton('링크 복사', 'copy-received', () =>
       copyLink(location.origin + location.pathname + /#r=[\w-]+/.exec(text)![0]),
     ),
@@ -1512,22 +1606,37 @@ nameInput.addEventListener('keydown', (e) => {
 
 $('toggle').addEventListener('click', () => {
   const wasPreview = !!preview;
-  showView(preview?.received ? 'route' : wasPreview ? 'courses' : view === 'route' ? 'compare' : 'route');
-  if (wasPreview || view === 'route') fitStops();
+  if (preview && !preview.received) return leavePreview();
+  if (view === 'courses' && !preview) suggestTab = 'courses';
+  showView(view === 'courses' && !preview ? 'courses' : 'route');
+  if (wasPreview) fitStops();
 });
-for (const id of ['open-courses', 'start-course']) {
-  $(id).addEventListener('click', () => {
-    if (id === 'start-course') suggestTab = 'courses';
-    showView('courses');
+
+function leavePreview() {
+  suggestTab = preview?.fromAi ? 'ai' : 'courses';
+  showView('courses');
+  fitStops();
+}
+
+for (const tab of TABS) {
+  const button = $(`tab-${tab}`);
+  button.prepend(icon(({ route: 'pin', courses: 'compass', compare: 'bookmark' } as const)[tab], 22));
+  button.addEventListener('click', () => {
+    const wasPreview = !!preview;
+    if (tab === 'courses') suggestTab = 'courses';
+    showView(tab);
+    if (wasPreview) fitStops();
   });
 }
-for (const tab of ['courses', 'ai'] as const) {
-  $(`tab-${tab}`).addEventListener('click', () => {
-    suggestTab = tab;
-    render();
-    $('sheet').scrollTop = 0;
-  });
-}
+
+// The first screen shows a few courses, and a button to the rest.
+$('start-courses').append(...COURSES.slice(0, 6).map((course) => courseButton(course, true)));
+$('start-all').prepend(`추천 코스 ${COURSES.length}개 모두 보기`);
+$('start-all').append(icon('right', 18));
+$('start-all').addEventListener('click', () => {
+  suggestTab = 'courses';
+  showView('courses');
+});
 
 renderAsk('');
 update();
